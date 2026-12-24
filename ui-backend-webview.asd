@@ -3,17 +3,64 @@
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "ui-protocol" "0.3.0"))
+  ;; The core: transport, :browser mode, every backend generic function. No
+  ;; native library. The window modes are "ui-backend-webview/window".
+  :depends-on ((:version "ui-protocol" "0.3.0")
+               (:version "canvas-protocol" "0.8.1")
+               (:version "html-protocol" "0.7.1")
+               (:version "rpc-backend-htmx" "0.7.1")
+               "rpc-backend-htmx/canvas"
+               (:version "sse-protocol" "0.2.0")
+               (:version "http-server-protocol" "0.9.0")
+               (:version "http-server-backend-hunchentoot" "0.6.3")
+               (:version "secrets-protocol" "0.4.0")
+               (:version "crypto-backend-ironclad" "0.6.0")
+               (:version "json-protocol" "0.15.0")
+               (:version "json-backend-jzon" "0.12.0")
+               (:version "process-protocol" "0.14.0")
+               (:version "process-backend-uiop" "0.6.0")
+               "bordeaux-threads")
   :serial t
   :pathname "src"
-  :components ((:file "package"))
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "backend"))
   :in-order-to ((test-op (test-op "ui-backend-webview/tests"))))
 
 (defsystem "ui-backend-webview/tests"
-  :depends-on ("ui-backend-webview" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
+  ;; No dependency on "ui-backend-webview/window": the opt-in window tests load
+  ;; it themselves, so this system loads with no native library.
+  :depends-on ("ui-backend-webview"
+               "ui-protocol/headless"
+               "ui-protocol/gallery"
+               (:version "canvas-protocol" "0.8.1")
+               (:version "http-protocol" "0.10.1")
+               (:version "http-backend-async" "0.7.8")
+               (:version "event-backend-libuv" "0.2.14")
+               (:version "sse-protocol" "0.2.0")
+               (:version "html-protocol" "0.7.1")
+               (:version "html-backend-plump" "0.2.0")
+               (:version "encoding-protocol" "0.19.0")
+               (:version "json-protocol" "0.15.0")
+               (:version "json-backend-jzon" "0.12.0")
+               (:version "browser-protocol" "0.4.4")
+               "browser-protocol/launch"
+               "bordeaux-threads"
+               (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
-  :components ((:file "package"))
+  :components ((:file "package")
+               (:file "support")
+               (:file "programs")
+               (:file "transport")
+               (:file "document")
+               (:file "frames")
+               (:file "gallery")
+               (:file "agent")
+               (:file "conditions")
+               (:file "browser")
+               (:file "window"))
   :perform (test-op (o c)
-             (unless (symbol-call :rove :run c)
-               (error "tests failed for ~A" (component-name c)))))
+                    (unless (symbol-call :rove :run c)
+                      (error "tests failed for ~A" (component-name c)))))
