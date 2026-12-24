@@ -1,0 +1,141 @@
+(in-package #:ui-backend-webview/tests)
+
+;;; The document: bulk first paint, one element per mounted node, roles, names,
+;;; the :a11y fields, secrets.
+
+(defun tree-nodes (tree)
+  "Every node plist of an agent tree (UI-TREE's value), in tree order."
+  (let ((nodes nil))
+    (labels ((walk (node)
+               (push node nodes)
+               (mapc #'walk (getf node :children))))
+      (mapc #'walk tree))
+    (nreverse nodes)))
+
+(defun agent-tree (run)
+  (within-deadline (ui:ui-tree :run run)))
+
+(defun named-p (element name)
+  "True when ELEMENT carries NAME: as the aria-label of the element or of its
+control, or in its text."
+  (let ((control (control-of element)))
+    (or (equal (attr element "aria-label") name)
+        (and control (equal (attr control "aria-label") name))
+        (search name (text element)))))
+
+(deftest first-paint-test
+  (dolist (name (gal:gallery-names))
+    (testing (format nil "~(~A~): the first commit is one document, not ops" name)
+      (with-gallery-run (run backend name)
+        (with-page (page backend)
+          (ok (eql (page-commit page) 1) "the document is commit 1")
+          (ok (eql (wv:webview-backend-commit backend) 1))
+          (ok (equal (attr (page-app page) "data-ui-commit") "1"))
+          (ok (no-frame-p page) "a stream opened at the document's commit gets no frame")
+          (let ((nodes (tree-nodes (agent-tree run))))
+            (ok (plusp (length nodes)))
+            (ok (every (lambda (node)
+                         (page-element page (handle-of run (getf node :path))))
+                       nodes)
+                "every node of the agent tree has its element, id ui-<handle>")))))))
+
+(deftest roles-and-names-test
+  (dolist (name (gal:gallery-names))
+    (testing (format nil "~(~A~)" name)
+      (with-gallery-run (run backend name)
+        (with-page (page backend :stream nil)
+          (dolist (node (tree-nodes (agent-tree run)))
+            (let ((element (page-element page (handle-of run (getf node :path)))))
+              (ok (equal (attr element "data-ui-role") (string-downcase (getf node :role)))
+                  (format nil "~S has the role ~(~A~)" (getf node :path) (getf node :role)))
+              (when (getf node :name)
+                (ok (named-p element (getf node :name))
+                    (format nil "~S is named ~S" (getf node :path) (getf node :name)))))))))))
+
+(deftest event-listing-test
+  (testing "data-ui-events lists what the node reports; a disabled node lists nothing"
+    (with-gallery-run (run backend :counter)
+      (with-page (page backend)
+        (ok (equal (reported-kinds (path-element page run '("main" "inc"))) '("click")))
+        (ok (null (reported-kinds (path-element page run '("main" "dec")))))
+        (ok (attr (path-element page run '("main" "dec")) "disabled"))
+        (ok (null (reported-kinds (path-element page run '("main" "count")))))
+        (ok (eq (fire page (handle-of run '("main" "dec")) "click") :not-reported))
+        (fire page (handle-of run '("main" "inc")) "click")
+        (ok (next-frame page))
+        (ok (equal (reported-kinds (path-element page run '("main" "dec"))) '("click"))
+            "enabled by the commit")
+        (ok (null (attr (path-element page run '("main" "dec")) "disabled"))))))
+  (testing "each handler is listed"
+    (with-gallery-run (run backend :form)
+      (with-page (page backend :stream nil)
+        (ok (equal (reported-kinds (path-element page run '("main" "profile"))) '("submit")))
+        (ok (equal (reported-kinds (path-element page run '("main" "profile" "name"))) '("change")))))
+    (with-gallery-run (run backend :todo)
+      (with-page (page backend :stream nil)
+        (ok (equal (sort (reported-kinds (path-element page run '("main" "new"))) #'string<)
+                   '("change" "submit")))))
+    (with-gallery-run (run backend :browser)
+      (with-page (page backend :stream nil)
+        (ok (equal (reported-kinds (path-element page run '("main" "tabs"))) '("select")))
+        (ok (equal (sort (reported-kinds (path-element page run '("main" "tabs" "people"))) #'string<)
+                   '("activate" "page" "sort")))
+        (ok (equal (reported-kinds (path-element page run '("main" "more"))) '("toggle")))))))
+
+(deftest aria-test
+  (with-webview-run (run backend (make-instance 'a11y-demo))
+    (with-page (page backend :stream nil)
+      (flet ((element (key) (path-element page run (list "main" key))))
+        (testing ":label"
+          (ok (equal (attr (element "close") "aria-label") "Close panel"))
+          (ok (equal (attr (control-of (element "password")) "type") "password")))
+        (testing ":description and :live"
+          (ok (equal (attr (element "status") "aria-description") "Progress of the load"))
+          (ok (equal (attr (element "status") "aria-live") "polite")))
+        (testing ":hidden: in the page, hidden from assistive technology"
+          (ok (equal (attr (element "decoration") "aria-hidden") "true"))
+          (ok (equal (text (element "decoration")) "decoration")))
+        (testing ":merge: one name on the node, the parts hidden"
+          (ok (equal (attr (element "row") "aria-label") "Ada 36"))
+          (ok (equal (attr (path-element page run '("main" "row" "name")) "aria-hidden") "true"))
+          (ok (equal (attr (path-element page run '("main" "row" "age")) "aria-hidden") "true")))
+        (testing "no aria attribute where no field asks for one"
+          (ok (null (attr (element "more") "aria-label")))
+          (ok (null (attr (element "more") "aria-hidden")))
+          (ok (null (attr (element "length") "aria-live"))))))))
+
+(deftest unlabelled-test
+  (with-gallery-run (run backend :unlabelled)
+    (with-page (page backend :stream nil)
+      (let ((plot (path-element page run '("main" "named-canvas")))
+            (search-box (path-element page run '("main" "labelled-by-a11y"))))
+        (ok (equal (attr plot "aria-label") "Plot"))
+        (ok (equal (attr plot "role") "img") "a drawing view is an image placeholder until U4")
+        (ok (equal (attr (control-of search-box) "aria-label") "Search"))))))
+
+(defun anywhere-p (string page)
+  "True when STRING is in the page's copy, in any frame read, or in a fresh document."
+  (or (search string (outer-html (page-app page)))
+      (some (lambda (frame) (search string (or (third frame) ""))) (page-frames page))
+      (multiple-value-bind (status body)
+          (request (page-client page) :get (wv:webview-backend-url (page-backend page)))
+        (declare (ignore status))
+        (search string body))))
+
+(deftest secret-test
+  (with-webview-run (run backend (make-instance 'a11y-demo))
+    (with-page (page backend)
+      (let ((password (handle-of run '("main" "password"))))
+        (testing "a user's value reaches the program and is never sent back"
+          (ok (eql (fire page password "change" :value "hunter2") 204))
+          (ok (next-frame page))
+          (ok (equal (text (path-element page run '("main" "length"))) "7 chars"))
+          (ok (not (anywhere-p "hunter2" page))))
+        (testing "an agent's value reaches the program and is never sent to the page"
+          (within-deadline (ui:ui-act '("main" "password") :change :value "correct horse" :run run))
+          (ok (sync-page page run))
+          (ok (equal (text (path-element page run '("main" "length"))) "13 chars"))
+          (ok (not (anywhere-p "correct horse" page))))
+        (testing "the agent tree redacts it"
+          (ok (eq (getf (within-deadline (ui:ui-tree :run run :root '("main" "password"))) :value)
+                  :redacted)))))))

@@ -1,0 +1,497 @@
+(in-package #:ui-backend-webview)
+
+;;; Markup: one element per entry, from the node's class and the entry's props.
+;;;
+;;; NODE-MARKUP gives the node's own HTML (canvas's constructors for canvas's
+;;; components, plain elements for the nodes canvas does not have) around the
+;;; already rendered children. DECORATE then adds what every node carries: the
+;;; id, the role, the event listing, the accessibility attributes, and last
+;;; the echo attribute (value, checked, open), because typing in a page appends
+;;; that attribute and a reload has to give the same element.
+;;;
+;;; The props are the source, not the node's slots: a user's value is written
+;;; into the props (ECHO), and ui-protocol emits no op for it.
+
+;;; ---- elements ----
+
+(defun attribute-string (value)
+  (cond ((eq value t) "")
+        ((stringp value) value)
+        ((keywordp value) (string-downcase value))
+        (t (princ-to-string value))))
+
+(defun attribute-list (plist)
+  "PLIST of name and value as html-protocol's alist; a NIL value is left out, T is
+the empty string."
+  (loop for (name value) on plist by #'cddr
+        when value
+          collect (cons (if (stringp name) name (string-downcase name)) (attribute-string value))))
+
+(defun child-list (children)
+  (loop for child in children
+        append (cond ((null child) '())
+                     ((listp child) (child-list child))
+                     (t (list child)))))
+
+(defun tag (name attributes &rest children)
+  "An element. ATTRIBUTES is a plist (see ATTRIBUTE-LIST); CHILDREN are elements,
+strings and lists of them, NIL left out. canvas's EL makes the text nodes."
+  (let ((element (apply #'canvas:el (intern (string-upcase name) :keyword) '() (child-list children))))
+    (html:make-html-element (html:html-element-name element)
+                            :attributes (attribute-list attributes)
+                            :children (html:html-element-children element))))
+
+(defun text-nodes (string)
+  "STRING as the children of an element: one text node, none for the empty string."
+  (if (plusp (length string))
+      (html:html-element-children (canvas:el :span '() string))
+      '()))
+
+(defun with-attributes (element &rest plist)
+  "ELEMENT with the attributes of PLIST set, each moved to the end; a NIL value
+removes the attribute."
+  (let ((attributes (html:html-element-attributes element)))
+    (loop for (name value) on plist by #'cddr
+          do (setf attributes (remove name attributes :key #'car :test #'string=))
+             (when value
+               (setf attributes (append attributes (list (cons name (attribute-string value)))))))
+    (html:make-html-element (html:html-element-name element)
+                            :attributes attributes
+                            :children (html:html-element-children element))))
+
+(defun with-children (element children)
+  (html:make-html-element (html:html-element-name element)
+                          :attributes (html:html-element-attributes element)
+                          :children children))
+
+(defun control-element-p (node)
+  (and (html:html-element-p node)
+       (member (html:html-element-name node) '("input" "select" "textarea") :test #'string=)
+       t))
+
+(defun rewrite-control (element function)
+  "ELEMENT with its control (the first input, select or textarea, itself or
+inside) replaced by what FUNCTION returns for it."
+  (let ((done nil))
+    (labels ((walk (node)
+               (cond ((or done (not (html:html-element-p node))) node)
+                     ((control-element-p node) (setf done t) (funcall function node))
+                     (t (let ((children (mapcar #'walk (html:html-element-children node))))
+                          (if done (with-children node children) node))))))
+      (walk element))))
+
+(defun element-html (element)
+  (canvas:to-html element))
+
+;;; ---- rendered children inside canvas's containers ----
+
+(defclass rendered (canvas:component)
+  ((element :initarg :element :reader rendered-element))
+  (:documentation "An already rendered child, for canvas's container constructors."))
+
+(defmethod canvas:render ((component rendered))
+  (rendered-element component))
+
+(defun rendered (elements)
+  (mapcar (lambda (element) (make-instance 'rendered :element element)) elements))
+
+(defun as-element (rendering)
+  "RENDERING as one element: itself, or wrapped when it is not an element."
+  (if (html:html-element-p rendering)
+      rendering
+      (tag "div" '() rendering)))
+
+(defun show (value)
+  "VALUE as page text: a string, or its printed form."
+  (cond ((null value) "")
+        ((stringp value) value)
+        (t (princ-to-string value))))
+
+(defun cell-content (value)
+  "A table cell or a pair's value: text, an html node, or a canvas component."
+  (cond ((html:html-element-p value) value)
+        ((typep value 'canvas:component) (canvas:render value))
+        (t (show value))))
+
+;;; ---- the node's own markup ----
+
+(defgeneric node-markup (node entry children)
+  (:documentation "The HTML of NODE around CHILDREN (elements), from ENTRY's props."))
+
+(defun sender (kind label enabled &rest attributes)
+  "A button that reports KIND of its node when clicked (the static script)."
+  (tag "button" (list* :type "button" :data-ui-send kind :disabled (not enabled) attributes) label))
+
+(defmethod node-markup (node entry children)
+  (declare (ignore entry))
+  (cond ((html:html-element-p node) node)
+        (t (tag "div" '() children))))
+
+(defmethod node-markup ((node canvas:component) entry children)
+  ;; a canvas leaf with no state of its own in the page (badge, chart,
+  ;; code-block, kv-list, a plain canvas component)
+  (declare (ignore entry children))
+  (as-element (canvas:render node)))
+
+(defmethod node-markup ((node ui:window) entry children)
+  (tag "section" '()
+       (let ((title (entry-prop entry :title)))
+         (and title (tag "h1" '() (show title))))
+       children))
+
+(defmethod node-markup ((node ui:text) entry children)
+  (declare (ignore children))
+  (tag "p" '() (show (entry-prop entry :string))))
+
+(defmethod node-markup ((node ui:button) entry children)
+  (declare (ignore children))
+  (tag "button" (list :type "button" :data-ui-send "click") (show (entry-prop entry :label))))
+
+(defmethod node-markup ((node ui:submit-button) entry children)
+  (declare (ignore children))
+  (tag "button" (list :type "submit" :name (entry-prop entry :name) :data-ui-send "click")
+       (show (entry-prop entry :label))))
+
+;;; canvas's input components: canvas builds the label and the control; the
+;;; value is added by DECORATE (last, and never a secret's).
+
+(defmethod node-markup ((node ui:text-input) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:text-input (entry-prop entry :name)
+                                    :label (entry-prop entry :label)
+                                    :placeholder (entry-prop entry :placeholder)
+                                    :required (entry-prop entry :required))))
+
+(defmethod node-markup ((node ui:number-input) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:number-input (entry-prop entry :name)
+                                      :label (entry-prop entry :label)
+                                      :min (entry-prop entry :min)
+                                      :max (entry-prop entry :max)
+                                      :step (entry-prop entry :step)
+                                      :required (entry-prop entry :required))))
+
+(defmethod node-markup ((node ui:date-input) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:date-input (entry-prop entry :name)
+                                    :label (entry-prop entry :label)
+                                    :min (entry-prop entry :min)
+                                    :max (entry-prop entry :max)
+                                    :required (entry-prop entry :required))))
+
+(defmethod node-markup ((node ui:checkbox) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:checkbox (entry-prop entry :name)
+                                  :label (entry-prop entry :label)
+                                  :value (or (entry-prop entry :value) "on"))))
+
+(defmethod node-markup ((node ui:select-input) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:select-input (entry-prop entry :name) (entry-prop entry :options)
+                                      :label (entry-prop entry :label)
+                                      :required (entry-prop entry :required))))
+
+(defmethod node-markup ((node ui:textarea) entry children)
+  (declare (ignore children))
+  (canvas:render (canvas:textarea (entry-prop entry :name)
+                                  :label (entry-prop entry :label)
+                                  :rows (entry-prop entry :rows)
+                                  :placeholder (entry-prop entry :placeholder)
+                                  :required (entry-prop entry :required))))
+
+;;; canvas's containers, over the rendered children
+
+(defmethod node-markup ((node ui:stack) entry children)
+  (canvas:render (canvas:stack (rendered children)
+                               :gap (or (entry-prop entry :gap) :m)
+                               :direction (or (entry-prop entry :direction) :vertical))))
+
+(defmethod node-markup ((node ui:grid) entry children)
+  (canvas:render (canvas:grid (rendered children)
+                              :columns (or (entry-prop entry :columns) 2)
+                              :gap (or (entry-prop entry :gap) :m))))
+
+(defmethod node-markup ((node ui:card) entry children)
+  (canvas:render (canvas:card (rendered children)
+                              :title (entry-prop entry :title)
+                              :footer (entry-prop entry :footer))))
+
+(defmethod node-markup ((node ui:fieldset) entry children)
+  (canvas:render (canvas:fieldset (rendered children) :legend (entry-prop entry :legend))))
+
+(defmethod node-markup ((node ui:details) entry children)
+  (canvas:render (canvas:details (show (entry-prop entry :summary)) (rendered children))))
+
+(defmethod node-markup ((node ui:form) entry children)
+  ;; no action: the static script reports the submit and the page stays
+  (declare (ignore entry))
+  (tag "form" '() children))
+
+(defmethod node-markup ((node ui:tabs) entry children)
+  (let ((active (entry-prop entry :active))
+        (enabled (entry-prop entry :enabled)))
+    (tag "section" '()
+         (tag "nav" (list :role "tablist")
+              (loop for (key . label) in (entry-prop entry :tabs)
+                    for index from 0
+                    collect (sender "select" (show label) enabled
+                                    :role "tab"
+                                    :aria-selected (if (equal key active) "true" "false")
+                                    :data-ui-index index)))
+         (tag "div" (list :role "tabpanel") children))))
+
+(defun sort-request (name sort)
+  "What a click on the header of column NAME asks for: NAME, or -NAME when the
+table is sorted by NAME ascending now."
+  (if (equal sort name) (format nil "-~A" name) name))
+
+(defun sort-state (name sort)
+  (cond ((equal sort name) "ascending")
+        ((equal sort (format nil "-~A" name)) "descending")))
+
+(defmethod node-markup ((node ui:table) entry children)
+  (declare (ignore children))
+  (let* ((columns (entry-prop entry :columns))
+         (rows (entry-prop entry :rows))
+         (sort (entry-prop entry :sort))
+         (page (entry-prop entry :page))
+         (page-count (entry-prop entry :page-count))
+         (enabled (entry-prop entry :enabled))
+         (activate (and enabled (entry-prop entry :on-activate)))
+         (width (max 1 (length columns))))
+    (flet ((header-cell (column)
+             (let* ((name (getf column :name))
+                    (header (show (or (getf column :header) name))))
+               (tag "th" (list :scope "col"
+                               :data-align (getf column :align)
+                               :aria-sort (and name (sort-state name sort)))
+                    (if (and (getf column :sortable) name)
+                        (sender "sort" header enabled :data-ui-value (sort-request name sort))
+                        header))))
+           (row (key cells)
+             (tag "tr" (and activate (integerp key)
+                            (list :data-ui-send "activate" :data-ui-index key :tabindex 0))
+                  (loop for cell in cells
+                        for index from 0
+                        collect (tag "td" (list :data-align (getf (nth index columns) :align))
+                                     (cell-content cell))))))
+      (tag "table" '()
+           (let ((caption (entry-prop entry :caption)))
+             (and caption (tag "caption" '() (show caption))))
+           (tag "thead" '() (tag "tr" '() (mapcar #'header-cell columns)))
+           (tag "tbody" '()
+                (if rows
+                    (loop for (key . cells) in rows collect (row key cells))
+                    (tag "tr" '() (tag "td" (list :colspan width) (show (entry-prop entry :empty))))))
+           (and (integerp page)
+                (tag "tfoot" '()
+                     (tag "tr" '()
+                          (tag "td" (list :colspan width)
+                               (sender "page" "Previous" (and enabled (> page 1)) :data-ui-value (1- page))
+                               (if (integerp page-count)
+                                   (format nil " Page ~D of ~D " page page-count)
+                                   (format nil " Page ~D " page))
+                               (sender "page" "Next"
+                                       (and enabled (or (not (integerp page-count)) (< page page-count)))
+                                       :data-ui-value (1+ page))))))))))
+
+;;; the nodes canvas does not have: rendered in the page
+
+(defmethod node-markup ((node ui:menu-bar) entry children)
+  (declare (ignore entry))
+  (tag "nav" '() children))
+
+(defmethod node-markup ((node ui:menu) entry children)
+  (tag "details" '() (tag "summary" '() (show (entry-prop entry :label))) children))
+
+(defmethod node-markup ((node ui:menu-item) entry children)
+  (declare (ignore children))
+  (let ((shortcut (entry-prop entry :shortcut)))
+    (tag "button" (list :type "button" :data-ui-send "click"
+                        :data-ui-shortcut shortcut
+                        :aria-pressed (and (entry-prop entry :checked) "true"))
+         (show (entry-prop entry :label))
+         (and shortcut (list " " (tag "kbd" '() (show shortcut)))))))
+
+(defmethod node-markup ((node ui:menu-separator) entry children)
+  (declare (ignore entry children))
+  (tag "hr" '()))
+
+(defmethod node-markup ((node ui:tray) entry children)
+  (let ((enabled (entry-prop entry :enabled)))
+    (tag "aside" '()
+         (sender "click" (show (or (entry-prop entry :tooltip) (entry-prop entry :icon) "Tray")) enabled)
+         children)))
+
+(defmethod node-markup ((node ui:dialog) entry children)
+  (let ((title (entry-prop entry :title)))
+    (tag "section" (list :role "dialog" :aria-modal (and (entry-prop entry :modal) "true"))
+         (and title (tag "h2" '() (show title)))
+         children
+         (and (entry-prop entry :on-close)
+              (sender "close" "Close" (entry-prop entry :enabled))))))
+
+(defmethod node-markup ((node ui:alert) entry children)
+  (declare (ignore children))
+  (let ((title (entry-prop entry :title))
+        (enabled (entry-prop entry :enabled)))
+    (tag "section" (list :role "alertdialog" :data-alert (entry-prop entry :kind))
+         (and title (tag "h2" '() (show title)))
+         (tag "p" '() (show (entry-prop entry :text)))
+         (loop for (label) in (entry-prop entry :buttons)
+               for index from 0
+               collect (sender "button" (show label) enabled :data-ui-index index))
+         (and (entry-prop entry :on-close) (sender "close" "Close" enabled)))))
+
+(defmethod node-markup ((node ui:file-chooser) entry children)
+  ;; a page gets no file paths from the system: the user types them, one a line
+  (declare (ignore children))
+  (let ((title (entry-prop entry :title))
+        (enabled (entry-prop entry :enabled))
+        (multiple (entry-prop entry :multiple)))
+    (tag "section" (list :role "dialog" :data-chooser (entry-prop entry :mode))
+         (and title (tag "h2" '() (show title)))
+         (tag "label" '()
+              (if multiple "Paths, one a line" "Path")
+              (if multiple
+                  (tag "textarea" (list :data-ui-paths t :rows 3 :disabled (not enabled)))
+                  (tag "input" (list :type "text" :data-ui-paths t :disabled (not enabled)))))
+         (and (entry-prop entry :on-choose) (sender "choose" "Choose" enabled))
+         (and (entry-prop entry :on-cancel) (sender "cancel" "Cancel" enabled)))))
+
+(defmethod node-markup ((node ui:drawing-view) entry children)
+  ;; a placeholder until U4
+  (declare (ignore entry children))
+  (tag "div" (list :role "img")))
+
+;;; ---- what every node carries ----
+
+(defun listed-kinds (entry)
+  "The event kinds ENTRY's node reports now: one per handler it has, none while
+it is disabled or invisible. The same list gates the event route."
+  (when (and (entry-prop entry :enabled) (entry-prop entry :visible))
+    (append (loop for (prop . kind) in +handler-kinds+
+                  when (entry-prop entry prop) collect kind)
+            (when (and (typep (entry-node entry) 'ui:alert) (entry-prop entry :buttons))
+              (list "button")))))
+
+(defun input-entry-p (entry)
+  "True when ENTRY's node shows as a label around a control."
+  (typep (entry-node entry) 'canvas:input-component))
+
+(defun merged-name (backend entry)
+  "The names under ENTRY in tree order, joined: what a :MERGE node is called."
+  (let ((names '()))
+    (labels ((walk (entry)
+               (dolist (child (entry-child-entries backend entry))
+                 (let ((name (and (typep (entry-node child) 'ui:ui-node)
+                                  (ui:node-name (entry-node child)))))
+                   (if name (push name names) (walk child))))))
+      (walk entry))
+    (and names (format nil "~{~A~^ ~}" (nreverse names)))))
+
+(defun echo-attributes (entry)
+  "The plist of the control's echo attribute: what the user (or the program) put
+into the control. Never a secret's value."
+  (let ((node (entry-node entry)))
+    (cond ((typep node 'ui:checkbox) (list "checked" (and (entry-prop entry :checked) t)))
+          ((entry-secret-p entry) '())
+          ((typep node '(or ui:select-input ui:textarea)) '())
+          (t (let ((value (entry-prop entry :value)))
+               (list "value" (and value (show value))))))))
+
+(defun select-option (control value)
+  "CONTROL, a select, with the option of VALUE selected."
+  (let ((value (and value (show value))))
+    (with-children control
+      (mapcar (lambda (option)
+                (if (and (html:html-element-p option)
+                         (string= (html:html-element-name option) "option"))
+                    (with-attributes option "selected"
+                      (and value
+                           (equal (cdr (assoc "value" (html:html-element-attributes option) :test #'string=))
+                                  value)))
+                    option))
+              (html:html-element-children control)))))
+
+(defun decorate-control (entry control)
+  (let* ((node (entry-node entry))
+         (control (apply #'with-attributes control
+                         (append (list "type" (if (and (entry-secret-p entry)
+                                                       (string= (html:html-element-name control) "input"))
+                                                  "password"
+                                                  (cdr (assoc "type" (html:html-element-attributes control)
+                                                              :test #'string=))))
+                                 (list "aria-label" (entry-a11y entry :label)
+                                       "aria-description" (entry-a11y entry :description)
+                                       "aria-live" (entry-a11y entry :live)
+                                       "aria-invalid" (and (entry-prop entry :error) "true")
+                                       "disabled" (not (entry-prop entry :enabled)))
+                                 (echo-attributes entry)))))
+    (cond ((entry-secret-p entry) control)
+          ((typep node 'ui:select-input) (select-option control (entry-prop entry :value)))
+          ((typep node 'ui:textarea)
+           (let ((value (entry-prop entry :value)))
+             (with-children control (if value (text-nodes (show value)) '()))))
+          (t control))))
+
+(defun decorate (backend entry element)
+  "ELEMENT, the markup of ENTRY's node, with the id, the role, the event listing
+and the accessibility attributes. The echo attribute goes last."
+  (let* ((node (entry-node entry))
+         (input (input-entry-p entry))
+         (parent (and (entry-parent entry) (find-entry backend (entry-parent entry))))
+         (kinds (listed-kinds entry))
+         (merge (entry-a11y entry :merge))
+         (label (or (entry-a11y entry :label) (and merge (merged-name backend entry))))
+         (button (string= (html:html-element-name element) "button"))
+         (error-text (and input (stringp (entry-prop entry :error)) (entry-prop entry :error)))
+         (element (if input (rewrite-control element (lambda (control) (decorate-control entry control))) element))
+         (element (if error-text
+                      (with-children element
+                        (append (html:html-element-children element)
+                                (list (tag "small" (list :role "alert") error-text))))
+                      element)))
+    (apply #'with-attributes element
+           (append (list "id" (format nil "ui-~D" (entry-handle entry))
+                         "data-ui-role" (string-downcase (ui:node-role node))
+                         "data-ui-events" (and kinds (format nil "~{~A~^ ~}" kinds)))
+                   (unless input
+                     (list "aria-label" label
+                           "aria-description" (entry-a11y entry :description)
+                           "aria-live" (entry-a11y entry :live)))
+                   (list "aria-hidden" (and (or (entry-a11y entry :hidden)
+                                                (and parent (entry-a11y parent :merge)))
+                                            "true")
+                         "hidden" (not (entry-prop entry :visible)))
+                   (when button
+                     (list "disabled" (not (entry-prop entry :enabled))))
+                   (when (typep node 'ui:details)
+                     (list "open" (and (entry-prop entry :open) t)))))))
+
+;;; ---- entries to elements ----
+
+(defun application-element (children)
+  "The element of handle 0 without the two attributes that depend on the commit
+and the server (APPLICATION-ROOT adds them)."
+  (tag "main" (list :id "ui-0") children))
+
+(defun application-root (element commit event-path)
+  "#ui-0 as the page gets it: the commit it shows and the event route."
+  (html:make-html-element "main"
+                          :attributes (list (cons "id" "ui-0")
+                                            (cons "data-ui-commit" (princ-to-string commit))
+                                            (cons "data-ui-event" (or event-path "")))
+                          :children (html:html-element-children element)))
+
+(defun entry-element (backend entry)
+  "The element of ENTRY's subtree, cached. The one code path of the document,
+of a frame and of a reconnect."
+  (or (entry-html entry)
+      (setf (entry-html entry)
+            (let ((children (mapcar (lambda (child) (entry-element backend child))
+                                    (entry-child-entries backend entry))))
+              (if (zerop (entry-handle entry))
+                  (application-element children)
+                  (decorate backend entry
+                            (as-element (node-markup (entry-node entry) entry children))))))))

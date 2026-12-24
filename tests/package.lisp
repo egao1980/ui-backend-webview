@@ -1,2 +1,12 @@
 (defpackage #:ui-backend-webview/tests
-  (:use #:cl #:rove))
+  (:use #:cl #:rove)
+  (:local-nicknames (#:ui #:stack-ui)
+                    (#:wv #:ui-backend-webview)
+                    (#:hl #:stack-ui-headless)
+                    (#:gal #:stack-ui-gallery)
+                    (#:canvas #:canvas-protocol)
+                    (#:http #:http-protocol)
+                    (#:sse #:sse-protocol)
+                    (#:html #:html-protocol)
+                    (#:json #:json-protocol)
+                    (#:bt #:bordeaux-threads)))
