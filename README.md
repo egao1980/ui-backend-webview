@@ -1,5 +1,85 @@
 # ui-backend-webview
 
-The first visible backend of `ui-protocol`: canvas HTML in a system webview, a helper window or the browser. Slice U1 of [ui.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md).
+The first backend of `ui-protocol` that shows something. A run's tree becomes canvas HTML, served to one loopback page by rpc-backend-htmx: in the system browser, in a helper window, or in a webview inside the image. Slice U1 of [ui.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#u1-contract-ui-backend-webview-010), which is the contract; the Rove tests in `tests/` are its specification.
 
-Status: skeleton; the contract is being written.
+```lisp
+(asdf:load-system "ui-backend-webview/window")
+
+(stack-ui:run-ui (make-instance 'counter)
+                 :backend (stack-ui-webview:make-webview-backend :mode :helper)
+                 :agent-access :act)
+```
+
+## Systems
+
+| System | Holds |
+|--------|-------|
+| `ui-backend-webview` | the backend class, every backend generic function, the loopback server, the static script, the `:browser` mode. No native library |
+| `ui-backend-webview/window` | the `:helper` and `:in-process` modes and `backend-capture`, on [cl-stack-webview](https://github.com/egao1980/cl-stack-webview). Loading it is what makes the two modes available |
+| `ui-backend-webview/tests` | the tests: `cl-repo test --system ui-backend-webview` |
+
+## Modes
+
+`(make-webview-backend &key (mode :helper) (port 0) (open t) debug runtime-directory)`
+
+| Mode | Loop | Shown in | `:capture` |
+|------|------|----------|------------|
+| `:browser` | a Lisp thread (`ui-run-step`, `ui-run-wait`) | the system browser, opened on the open URL | no |
+| `:helper` (default) | a Lisp thread | cl-stack-webview's helper executable in its own process. The helper gets the document URL in its arguments and the one-time token on its standard input | yes |
+| `:in-process` | the webview's loop on the thread that called `run-ui` | a webview window in the image | yes |
+
+- `:open` is `t` (show the run), `nil` (open nothing) or a function, called once with the open URL in place of the system browser. The window modes always open their window.
+- The server binds `127.0.0.1` only, on port 0 unless `:port` is given. It lives from `backend-start` to `backend-stop`.
+- A mode that cannot show the run signals `webview-mode-unavailable` from `backend-start`, before the server starts and before any window opens. Its readers are `webview-error-mode`, `webview-error-reason` (`:not-loaded`, `:library-missing`, `:runtime-missing`, `:helper-failed`) and `webview-error-cause`. Restarts: `use-browser` (go on in `:browser`), `use-value` with another mode. Unhandled, nothing is left behind.
+
+```lisp
+(handler-bind ((stack-ui-webview:webview-mode-unavailable
+                 (lambda (condition)
+                   (invoke-restart (find-restart 'stack-ui-webview:use-browser condition)))))
+  (stack-ui:run-ui program :backend (stack-ui-webview:make-webview-backend)))
+```
+
+## What the page is
+
+- **One document.** `(webview-backend-url backend)` is one canvas page: `#ui-0` is the application, and every mounted node is one element `#ui-<handle>` with `data-ui-role` (the agent tree's role) and `data-ui-events` (the event kinds it reports now).
+- **One frame per commit.** Each commit that changes the page is one SSE event `commit` whose id is the commit number. It swaps each top-most changed node whole (`hx-swap-oob`). A page that reconnects behind gets one full frame. `(webview-backend-commit backend)` is the number; `(webview-backend-views backend)` counts the open pages.
+- **One static script.** `assets/ui-webview.js` reports what the user does, with the fields `(webview-event-payloads)` lists for each kind. There is no inline script and no `eval`: the page runs under `script-src 'self'`.
+- **The gate.** `(webview-open-url backend)` carries a one-time token. It answers once, sets a cookie and redirects to the document. Without the cookie everything is a 403. Treat the open URL as a secret.
+- **Echo.** What a user types is not swapped back into the control. An agent's `:change`, `:toggle` or `:select` (`ui-act`) shows in the page as a commit of its own.
+- **Secrets.** The value of an `:a11y (:secret t)` input goes from the page to the program and never back.
+- **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. A drop cannot come from a page: `(webview-inject run key-path :drop paths)` reports one, as it reports any event a test wants to fake.
+
+## Tests
+
+```sh
+cl-repo test --system ui-backend-webview
+```
+
+The default suites use a page-like client on the stack's HTTP client and HTML parser. They need no browser and no native library. Two suites are opt-in:
+
+| Variable | Runs |
+|----------|------|
+| `UI_BACKEND_WEBVIEW_BROWSER_TESTS=1` | the page in headless Chrome or Edge through browser-protocol: the only suite that runs htmx and the static script |
+| `CL_STACK_WEBVIEW_WINDOW_TESTS=1` | real `:helper` and `:in-process` windows (not `:in-process` on macOS), `ui-capture`, and the missing-runtime path on Windows |
+
+## Accessibility (manual check)
+
+What the markup does: controls are canvas's semantic HTML (`<button>`, `<label><input>`, `<select>`, `<form>`, `<details>`, `<table>`). `:a11y :label`, `:description` and `:live` become `aria-label`, `aria-description` and `aria-live` on the node's control. `:hidden` becomes `aria-hidden="true"`. `:merge` gives the node the merged name and hides its children from assistive technology. The tests check these attributes.
+
+What nobody has checked yet: a screen reader. **VoiceOver and Accessibility Inspector (macOS) and NVDA (Windows) have not been run against the gallery. A person has to run them** (brief, open question 1) and fill in this table.
+
+| Gallery program | VoiceOver (macOS) | Accessibility Inspector (macOS) | NVDA (Windows) | Checked by, date | Findings |
+|-----------------|-------------------|---------------------------------|----------------|------------------|----------|
+| counter | not run | not run | not run | | |
+| form | not run | not run | not run | | |
+| todo | not run | not run | not run | | |
+| browser (tabs, table, details) | not run | not run | not run | | |
+| windows (menus, tray, dialog, alert, file chooser) | not run | not run | not run | | |
+| clock | not run | not run | not run | | |
+| unlabelled | not run | not run | not run | | |
+
+For each program, in each mode you can run: every control is reached with the keyboard alone, is announced with its role and name, a change of a `:live` node is announced, and a `:hidden` node is skipped.
+
+## Licence
+
+MIT.

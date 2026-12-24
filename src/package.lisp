@@ -1,6 +1,17 @@
 (defpackage #:ui-backend-webview
   (:nicknames #:stack-ui-webview)
   (:use #:cl)
+  (:local-nicknames (#:ui #:stack-ui)
+                    (#:canvas #:canvas-protocol)
+                    (#:html #:html-protocol)
+                    (#:htmx #:rpc-backend-htmx)
+                    (#:htmx-canvas #:rpc-backend-htmx/canvas)
+                    (#:rpc #:rpc-protocol)
+                    (#:server #:http-server-protocol)
+                    (#:secrets #:secrets-protocol)
+                    (#:json #:json-protocol)
+                    (#:process #:process-protocol)
+                    (#:bt #:bordeaux-threads))
   (:documentation "The webview backend of ui-protocol (slice U1).
 Contract: cl-stack docs/capabilities/ui.md, \"U1 contract (ui-backend-webview 0.1.0)\".")
   (:export

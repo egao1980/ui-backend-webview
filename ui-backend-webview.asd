@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.0.1"
+  :version "0.1.0"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -8,11 +8,12 @@
   :depends-on ((:version "ui-protocol" "0.3.0")
                (:version "canvas-protocol" "0.8.1")
                (:version "html-protocol" "0.7.1")
+               (:version "rpc-protocol" "0.4.0")
                (:version "rpc-backend-htmx" "0.7.1")
                "rpc-backend-htmx/canvas"
-               (:version "sse-protocol" "0.2.0")
                (:version "http-server-protocol" "0.9.0")
-               (:version "http-server-backend-hunchentoot" "0.6.3")
+               ;; 0.6.4: SERVER-PORT is the bound port after (serve :port 0)
+               (:version "http-server-backend-hunchentoot" "0.6.4")
                (:version "secrets-protocol" "0.4.0")
                (:version "crypto-backend-ironclad" "0.6.0")
                (:version "json-protocol" "0.15.0")
@@ -21,11 +22,32 @@
                (:version "process-backend-uiop" "0.6.0")
                "bordeaux-threads")
   :serial t
-  :pathname "src"
-  :components ((:file "package")
-               (:file "conditions")
-               (:file "backend"))
+  :components ((:module "assets"
+                :components ((:static-file "ui-webview.js")))
+               (:module "src"
+                :serial t
+                :components ((:file "package")
+                             (:file "conditions")
+                             (:file "payloads")
+                             (:file "backend")
+                             (:file "model")
+                             (:file "render")
+                             (:file "frames")
+                             (:file "server")
+                             (:file "modes")
+                             (:file "loop"))))
   :in-order-to ((test-op (test-op "ui-backend-webview/tests"))))
+
+(defsystem "ui-backend-webview/window"
+  :description "ui-backend-webview window modes: :in-process and :helper on cl-stack-webview"
+  :depends-on ("ui-backend-webview"
+               (:version "cl-stack-webview" "0.12.0.1")
+               (:version "image-protocol" "0.4.0")
+               (:version "image-backend-lisp" "0.1.0")
+               (:version "cl-stack-pathlib" "0.25.2"))
+  :serial t
+  :pathname "window"
+  :components ((:file "window")))
 
 (defsystem "ui-backend-webview/tests"
   ;; No dependency on "ui-backend-webview/window": the opt-in window tests load
