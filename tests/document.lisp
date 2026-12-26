@@ -175,3 +175,53 @@ control, or in its text."
                    (ok (sync-page page run))
                    (ok (not (anywhere-p typed page)))
                    (ok (not (anywhere-p set page)))))))))
+
+(deftest secret-container-test
+  ;; #19: in the page, in every frame after the move and in a fresh document
+  (with-webview-run (run backend (make-instance 'vault-demo))
+    (with-page (page backend)
+      (flet ((element (name)
+               (path-element page run (list "main" "vault" "inner" (ui:run-key name))))
+             (press (key)
+               (setf (page-frames page) '())
+               (fire page (handle-of run (list "main" key)) "click")
+               (ok (sync-page page run) key)))
+        (ok (anywhere-p "zanzibar" page) "in clear before the move")
+        (press "hide")
+        (ok (not (anywhere-p "zanzibar" page)) "moved two levels below a secret container")
+        (ok (equal (text (element "text")) "********"))
+        (ok (equal (text (element "button")) "********"))
+        (testing "a field is like one that is marked itself"
+          (ok (equal (attr (control-of (element "input")) "type") "password"))
+          (ok (equal (attr (control-of (element "area")) "data-ui-secret") ""))
+          (ok (search "Caption" (text (element "input"))) "with its caption")
+          (ok (= 2 (length (tagged (element "select") "option"))) "and its options")
+          (ok (notany (lambda (option) (attr option "selected"))
+                      (tagged (element "select") "option")))
+          (ok (null (attr (control-of (element "check")) "checked"))))
+        (testing "the choice is not told"
+          (ok (notany (lambda (tab) (equal (attr tab "aria-selected") "true"))
+                      (tagged (element "tabs") "button"))))
+        (testing "typed and set there"
+          (let ((key (list "main" "vault" "inner" (ui:run-key "input"))))
+            (ok (eql (fire page (handle-of run key) "change" :value "typed-one") 204))
+            (within-deadline (ui:ui-act key :change :value "agent-one" :run run))
+            (ok (sync-page page run))
+            (ok (not (anywhere-p "typed-one" page)))
+            (ok (not (anywhere-p "agent-one" page)))))
+        (press "unmark")
+        (ok (equal (text (element "text")) "zanzibar") "the mark goes")
+        (press "hide")
+        (ok (not (anywhere-p "zanzibar" page)) "the mark comes back, on a container")))))
+
+(deftest no-picture-of-a-secret-test
+  ;; a picture shows the whole window: captions, and how many marks a field has
+  (with-webview-run (run backend (make-instance 'vault-demo))
+    (let ((unmark (handle-of run '("main" "unmark"))))
+      (flet ((refusal ()
+               (on-ui run (lambda ()
+                            (handler-case (progn (ui:backend-capture backend 1) nil)
+                              (ui:ui-not-actionable (c) (ui:ui-error-reason c)))))))
+        (ok (eq :secret (refusal)))
+        (on-ui run (lambda () (ui:ui-dispatch run unmark :click)))
+        (ok (wait-until (lambda () (eq :unsupported (refusal)))) "a :browser has no picture")))))
