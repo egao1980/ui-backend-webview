@@ -46,7 +46,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 - **One static script.** `assets/ui-webview.js` reports what the user does, with the fields `(webview-event-payloads)` lists for each kind. There is no inline script and no `eval`: the page runs under `script-src 'self'`.
 - **The gate.** `(webview-open-url backend)` carries a one-time token. It answers once, sets a cookie and redirects to the document. Without the cookie everything is a 403. Treat the open URL as a secret.
 - **Echo.** What a user types is not swapped back into the control. An agent's `:change`, `:toggle` or `:select` (`ui-act`) shows in the page as a commit of its own.
-- **Secrets.** The value of an `:a11y (:secret t)` input goes from the page to the program and never back.
+- **Secrets.** The value of an `:a11y (:secret t)` input goes from the page to the program and never back. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script). The text of a secret badge, code block or alert is `********` in the page (0.1.3).
 - **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. A drop cannot come from a page: `(webview-inject run key-path :drop paths)` reports one, as it reports any event a test wants to fake.
 
 ## Tests

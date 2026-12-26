@@ -107,6 +107,13 @@ inside) replaced by what FUNCTION returns for it."
         ((stringp value) value)
         (t (princ-to-string value))))
 
+(defparameter +secret-marks+ "********"
+  "What a page shows for the :TEXT of a secret node, whatever its length.")
+
+(defun shown-text (entry)
+  "ENTRY's :TEXT as the page may have it (#17)."
+  (if (entry-secret-p entry) +secret-marks+ (show (entry-prop entry :text))))
+
 (defun cell-content (value)
   "A table cell or a pair's value: text, an html node, or a canvas component."
   (cond ((html:html-element-p value) value)
@@ -130,8 +137,11 @@ inside) replaced by what FUNCTION returns for it."
 (defmethod node-markup ((node canvas:component) entry children)
   ;; a canvas leaf with no state of its own in the page (badge, chart,
   ;; code-block, kv-list, a plain canvas component)
-  (declare (ignore entry children))
-  (as-element (canvas:render node)))
+  (declare (ignore children))
+  (let ((element (as-element (canvas:render node))))
+    (if (and (entry-secret-p entry) (entry-prop entry :text))
+        (with-children element (text-nodes (shown-text entry)))
+        element)))
 
 (defmethod node-markup ((node ui:window) entry children)
   (tag "section" '()
@@ -337,7 +347,7 @@ table is sorted by NAME ascending now."
         (enabled (entry-prop entry :enabled)))
     (tag "section" (list :role "alertdialog" :data-alert (entry-prop entry :kind))
          (and title (tag "h2" '() (show title)))
-         (tag "p" '() (show (entry-prop entry :text)))
+         (tag "p" '() (shown-text entry))
          (loop for (label) in (entry-prop entry :buttons)
                for index from 0
                collect (sender "button" (show label) enabled :data-ui-index index))
@@ -380,13 +390,16 @@ it is disabled or invisible. The same list gates the event route."
   (typep (entry-node entry) 'canvas:input-component))
 
 (defun merged-name (backend entry)
-  "The names under ENTRY in tree order, joined: what a :MERGE node is called."
+  "The names under ENTRY in tree order, joined: what a :MERGE node is called.
+A name that is the text of a secret node is left out."
   (let ((names '()))
     (labels ((walk (entry)
                (dolist (child (entry-child-entries backend entry))
                  (let ((name (and (typep (entry-node child) 'ui:ui-node)
                                   (ui:node-name (entry-node child)))))
-                   (if name (push name names) (walk child))))))
+                   (cond ((null name) (walk child))
+                         ((and (entry-secret-p child) (equal name (entry-prop child :text))))
+                         (t (push name names)))))))
       (walk entry))
     (and names (format nil "~{~A~^ ~}" (nreverse names)))))
 
@@ -427,7 +440,9 @@ into the control. Never a secret's value."
                                        "aria-live" (entry-a11y entry :live)
                                        "aria-invalid" (and (entry-prop entry :error) "true")
                                        "disabled" (not (entry-prop entry :enabled)))
-                                 (echo-attributes entry)))))
+                                 (list* "data-ui-secret"       ; a textarea has no password type: the script's style draws marks
+                                        (and (entry-secret-p entry) (typep node 'ui:textarea))
+                                        (echo-attributes entry))))))
     (cond ((entry-secret-p entry) control)
           ((typep node 'ui:select-input) (select-option control (entry-prop entry :value)))
           ((typep node 'ui:textarea)

@@ -82,6 +82,18 @@ violations in window.__violations. The browser is closed whatever happens."
                                  "document.getElementById('ui-~D').textContent" status)))
             (ok (eql (js browser "window.__violations.length") 0) "no CSP violation"))))))
 
+(deftest browser-secret-test
+  (if (not (browser-tests-p))
+      (skip +browser-skip+)
+      (with-webview-run (run backend (make-instance 'secrets-demo))
+        (with-browser-page (browser backend)
+          (flet ((security (key)
+                   (js browser "getComputedStyle(document.querySelector('#ui-~D textarea')).getPropertyValue('-webkit-text-security')"
+                       (handle-of run (list "main" key)))))
+            (ok (equal (security "a") "disc") "a secret textarea draws marks")
+            (ok (equal (security "open") "none") "another one does not")
+            (ok (eql (js browser "window.__violations.length") 0) "no CSP violation"))))))
+
 (deftest browser-reports-test
   (if (not (browser-tests-p))
       (skip +browser-skip+)
