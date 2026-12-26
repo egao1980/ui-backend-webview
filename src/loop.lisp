@@ -77,12 +77,23 @@
       (list :raw-html t :capture t)
       (list :raw-html t)))
 
+(defun secret-shown-p (backend)
+  "UI thread: is a secret node mounted?"
+  (labels ((below (entry)
+             (or (ui:ui-node-secrecy (backend-run backend) (entry-handle entry))
+                 (some #'below (entry-child-entries backend entry)))))
+    (and (below (find-entry backend 0)) t)))
+
 (defmethod ui:backend-capture ((backend webview-backend) handle)
-  (let ((mode (webview-backend-mode backend)))
-    (if (mode-capture-p mode)
-        (mode-capture mode backend handle)
-        (error 'ui:ui-not-actionable :run (backend-run backend) :key-path nil
-                                     :action :capture :reason :unsupported))))
+  ;; the picture is of the whole window as the page draws it, with the captions of
+  ;; the secret fields and one mark for each letter typed: none is taken
+  (flet ((refuse (reason)
+           (error 'ui:ui-not-actionable :run (backend-run backend) :key-path nil
+                                        :action :capture :reason reason)))
+    (let ((mode (webview-backend-mode backend)))
+      (cond ((secret-shown-p backend) (refuse :secret))
+            ((mode-capture-p mode) (mode-capture mode backend handle))
+            (t (refuse :unsupported))))))
 
 (defmethod ui:backend-subscribe ((backend webview-backend) subscription)
   ;; a page reports every application event and shortcut; the run drops what

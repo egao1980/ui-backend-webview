@@ -108,11 +108,51 @@ inside) replaced by what FUNCTION returns for it."
         (t (princ-to-string value))))
 
 (defparameter +secret-marks+ "********"
-  "What a page shows for the :TEXT of a secret node, whatever its length.")
+  "What a page shows for a text of a secret node, whatever its length.")
 
-(defun shown-text (entry)
-  "ENTRY's :TEXT as the page may have it (#17)."
-  (if (entry-secret-p entry) +secret-marks+ (show (entry-prop entry :text))))
+(defparameter +field-needs+
+  '(:name :label :placeholder :error :options :min :max :step)
+  "What the page needs of a secret field, so that a person can fill it in.")
+
+(defun marked (prop value)
+  "VALUE, a hidden PROP, as the page may have it: marks, or NIL for a choice."
+  (case prop
+    ((:value :initial-value :checked :initial-checked :active :selected
+      :sort :page :page-count)
+     nil)
+    (:tabs (loop repeat (length value) collect (cons :hidden +secret-marks+)))
+    (:buttons (loop repeat (length value) collect (list +secret-marks+)))
+    (:columns (list (list :header +secret-marks+)))
+    (:rows (list (list nil +secret-marks+)))
+    (t +secret-marks+)))
+
+(defun page-value (backend entry prop value)
+  "VALUE, of PROP of the secret ENTRY, as the page may have it: what an agent is
+told, the words a field needs, how a node is laid out and which events it has."
+  (let ((told (ui:ui-told-prop (backend-run backend) (entry-handle entry) prop value)))
+    (cond ((eq prop :a11y)
+           (loop for (key value) on told by #'cddr
+                 unless (eq value :redacted) append (list key value)))
+          ((not (eq told :redacted)) told)
+          ((or (assoc prop +handler-kinds+)
+               (and (input-entry-p entry) (member prop +field-needs+))
+               (and (member prop '(:gap :kind)) (keywordp value))
+               (and (member prop '(:columns :rows)) (integerp value))
+               ;; the script binds the chord
+               (eq prop :shortcut))
+           value)
+          (t (marked prop value)))))
+
+(defun page-entry (backend entry)
+  "ENTRY as the page may have it: itself, or for a secret one a copy whose props
+are PAGE-VALUEs. All markup is made from it."
+  (if (entry-secret-p entry)
+      (let ((copy (copy-entry entry)))
+        (setf (entry-props copy)
+              (loop for (prop . value) in (entry-props entry)
+                    collect (cons prop (page-value backend entry prop value))))
+        copy)
+      entry))
 
 (defun cell-content (value)
   "A table cell or a pair's value: text, an html node, or a canvas component."
@@ -130,18 +170,17 @@ inside) replaced by what FUNCTION returns for it."
   (tag "button" (list* :type "button" :data-ui-send kind :disabled (not enabled) attributes) label))
 
 (defmethod node-markup (node entry children)
-  (declare (ignore entry))
-  (cond ((html:html-element-p node) node)
-        (t (tag "div" '() children))))
+  (cond ((not (html:html-element-p node)) (tag "div" '() children))
+        ((entry-secret-p entry) (tag "span" '() +secret-marks+))
+        (t node)))
 
 (defmethod node-markup ((node canvas:component) entry children)
   ;; a canvas leaf with no state of its own in the page (badge, chart,
   ;; code-block, kv-list, a plain canvas component)
   (declare (ignore children))
-  (let ((element (as-element (canvas:render node))))
-    (if (and (entry-secret-p entry) (entry-prop entry :text))
-        (with-children element (text-nodes (shown-text entry)))
-        element)))
+  (if (entry-secret-p entry)
+      (tag "span" '() +secret-marks+)
+      (canvas:render node)))
 
 (defmethod node-markup ((node ui:window) entry children)
   (tag "section" '()
@@ -347,7 +386,7 @@ table is sorted by NAME ascending now."
         (enabled (entry-prop entry :enabled)))
     (tag "section" (list :role "alertdialog" :data-alert (entry-prop entry :kind))
          (and title (tag "h2" '() (show title)))
-         (tag "p" '() (shown-text entry))
+         (tag "p" '() (show (entry-prop entry :text)))
          (loop for (label) in (entry-prop entry :buttons)
                for index from 0
                collect (sender "button" (show label) enabled :data-ui-index index))
@@ -391,15 +430,14 @@ it is disabled or invisible. The same list gates the event route."
 
 (defun merged-name (backend entry)
   "The names under ENTRY in tree order, joined: what a :MERGE node is called.
-A name that is the text of a secret node is left out."
+A secret node gives no name but its :A11Y :LABEL."
   (let ((names '()))
     (labels ((walk (entry)
                (dolist (child (entry-child-entries backend entry))
-                 (let ((name (and (typep (entry-node child) 'ui:ui-node)
-                                  (ui:node-name (entry-node child)))))
-                   (cond ((null name) (walk child))
-                         ((and (entry-secret-p child) (equal name (entry-prop child :text))))
-                         (t (push name names)))))))
+                 (let ((name (cond ((entry-secret-p child) (entry-a11y child :label))
+                                   ((typep (entry-node child) 'ui:ui-node)
+                                    (ui:node-name (entry-node child))))))
+                   (if name (push name names) (walk child))))))
       (walk entry))
     (and names (format nil "~{~A~^ ~}" (nreverse names)))))
 
@@ -505,7 +543,8 @@ of a frame and of a reconnect."
   (or (entry-html entry)
       (setf (entry-html entry)
             (let ((children (mapcar (lambda (child) (entry-element backend child))
-                                    (entry-child-entries backend entry))))
+                                    (entry-child-entries backend entry)))
+                  (entry (page-entry backend entry)))
               (if (zerop (entry-handle entry))
                   (application-element children)
                   (decorate backend entry

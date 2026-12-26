@@ -16,6 +16,7 @@
   (props '() :type list)                ; alist; a user's value is written here (ECHO)
   (parent nil :type (or null integer))
   (children '() :type list)             ; handles, in order
+  (secret-p t)                          ; true until ASK-SECRECY asked the run
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)
@@ -35,9 +36,6 @@
 
 (defun entry-a11y (entry field)
   (getf (entry-prop entry :a11y) field))
-
-(defun entry-secret-p (entry)
-  (and (entry-a11y entry :secret) t))
 
 (defun entry-child-entries (backend entry)
   (loop for handle in (entry-children entry)
@@ -93,6 +91,17 @@ depend on its parent's :A11Y :MERGE) and of everything above it."
   (loop while entry
         do (setf (entry-html entry) nil)
            (setf entry (and (entry-parent entry) (find-entry backend (entry-parent entry))))))
+
+(defun ask-secrecy (backend entry)
+  "UI thread: ask the run whether ENTRY and each node below it is secret, itself or
+through a node above it, and drop the markup of those whose answer changed: a
+mark on a container, or a move, concerns everything below."
+  (let ((secret-p (and (ui:ui-node-secrecy (backend-run backend) (entry-handle entry)) t)))
+    (unless (eq secret-p (entry-secret-p entry))
+      (setf (entry-secret-p entry) secret-p)
+      (invalidate backend entry))
+    (dolist (child (entry-child-entries backend entry))
+      (ask-secrecy backend child))))
 
 (defun reset-entries (backend)
   "A fresh tree: handle 0, the application, alone and marked."

@@ -46,7 +46,11 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 - **One static script.** `assets/ui-webview.js` reports what the user does, with the fields `(webview-event-payloads)` lists for each kind. There is no inline script and no `eval`: the page runs under `script-src 'self'`.
 - **The gate.** `(webview-open-url backend)` carries a one-time token. It answers once, sets a cookie and redirects to the document. Without the cookie everything is a 403. Treat the open URL as a secret.
 - **Echo.** What a user types is not swapped back into the control. An agent's `:change`, `:toggle` or `:select` (`ui-act`) shows in the page as a commit of its own.
-- **Secrets.** The value of an `:a11y (:secret t)` input goes from the page to the program and never back. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script). The text of a secret badge, code block or alert is `********` in the page (0.1.3).
+- **Secrets.** `:a11y (:secret t)` marks a node and everything below it (0.2.0).
+  - The page shows `********` for every text of such a node: labels, titles, cells, pairs, code. The choice of a checkbox, a select or tabs is left out.
+  - A field keeps what a person needs to fill it in: caption, placeholder, error, options. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script).
+  - What is typed goes from the page to the program and never back. So a frame that draws a secret field again shows it empty, and a secret checkbox unchecked.
+  - `ui-capture` is refused with the reason `:secret` while a secret node is mounted: the picture is of the whole window, with captions and one mark for each letter.
 - **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. A drop cannot come from a page: `(webview-inject run key-path :drop paths)` reports one, as it reports any event a test wants to fake.
 
 ## Tests
