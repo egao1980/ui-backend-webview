@@ -92,6 +92,8 @@ no number."
     (dolist (handle handles)
       (let ((entry (find-entry backend handle)))
         (when entry (invalidate backend entry))))
+    (dolist (entry tops)
+      (ask-secrecy backend entry))
     (let ((root (entry-element backend (find-entry backend 0))))
       (publish backend root
                (loop for entry in tops
@@ -127,16 +129,17 @@ it in the page (an agent's action; a tab the user picked)."
 ;;; ---- the page's events, on the UI thread ----
 
 (defun form-fields (backend entry)
-  "The names of the fields under the form ENTRY, in tree order."
-  (let ((names '()))
+  "The fields under the form ENTRY, in tree order: their entries, by name."
+  (let ((fields '()))
     (labels ((walk (entry)
                (dolist (child (entry-child-entries backend entry))
                  (let ((name (entry-prop child :name)))
-                   (when (and (input-entry-p child) (stringp name))
-                     (pushnew name names :test #'string=)))
+                   (when (and (input-entry-p child) (stringp name)
+                              (not (assoc name fields :test #'string=)))
+                     (push (cons name child) fields)))
                  (walk child))))
       (walk entry))
-    (nreverse names)))
+    (nreverse fields)))
 
 (defun form-plist (backend entry json)
   "The plist of the form's own fields in tree order from the page's JSON object:
@@ -145,11 +148,16 @@ plist, and true when JSON was an object."
   (let ((object (handler-case (json:decode json)
                   (json:json-error () nil))))
     (if (hash-table-p object)
-        (values (loop for name in (form-fields backend entry)
+        (values (loop for (name . field) in (form-fields backend entry)
                       for (value found) = (multiple-value-list (gethash name object))
+                      ;; the page is not told what a secret checkbox stands for
+                      for kept = (and (entry-secret-p field) (typep (entry-node field) 'ui:checkbox)
+                                      (entry-prop field :value))
                       when found
                         append (list (intern (string-upcase name) :keyword)
-                                     (if (stringp value) value (show value))))
+                                     (cond (kept (show kept))
+                                           ((stringp value) value)
+                                           (t (show value)))))
                 t)
         (values nil nil))))
 
@@ -159,12 +167,13 @@ plist, and true when JSON was an object."
   (let ((node (entry-node entry))
         (value (first arguments)))
     (cond ((kind-in-p kind "change")
-           (cond ((typep node 'ui:checkbox)
-                  (cond ((equal value "true") (echo backend entry :checked t) (values (list t) t))
-                        ((equal value "false") (echo backend entry :checked nil) (values (list nil) t))
-                        (t (values nil nil))))
-                 (t (unless (entry-secret-p entry) (echo backend entry :value value))
-                    (values (list value) t))))
+           (flet ((change (prop value)
+                    (unless (entry-secret-p entry) (echo backend entry prop value))
+                    (values (list value) t)))
+             (cond ((not (typep node 'ui:checkbox)) (change :value value))
+                   ((equal value "true") (change :checked t))
+                   ((equal value "false") (change :checked nil))
+                   (t (values nil nil)))))
           ((kind-in-p kind "submit")
            (if (typep node 'ui:form)
                (multiple-value-bind (plist ok) (form-plist backend entry value)
@@ -211,8 +220,8 @@ that is not mounted, or of a kind its node does not list now, is dropped."
                  (show-change backend entry prop value)
                  (flush backend)))
           (case action
-            (:change (cond ((typep node 'ui:checkbox) (put :checked (and value t)))
-                           ((entry-secret-p entry))
+            (:change (cond ((entry-secret-p entry))
+                           ((typep node 'ui:checkbox) (put :checked (and value t)))
                            ((input-entry-p entry) (put :value value))))
             (:toggle (when (typep node 'ui:details)
                        (put :open (if payload (and value t) (not (entry-prop entry :open))))))
