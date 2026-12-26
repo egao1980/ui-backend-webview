@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.1.1"
+  :version "0.1.2"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -9,7 +9,7 @@
                (:version "canvas-protocol" "0.8.1")
                (:version "html-protocol" "0.7.1")
                (:version "rpc-protocol" "0.4.0")
-               (:version "rpc-backend-htmx" "0.7.1")
+               (:version "rpc-backend-htmx" "0.9.0")
                "rpc-backend-htmx/canvas"
                (:version "http-server-protocol" "0.9.0")
                ;; 0.6.4: SERVER-PORT is the bound port after (serve :port 0)

@@ -78,6 +78,21 @@
             (ok (>= (length token) 32))
             (ok (null (search token body)))))))))
 
+;;; #15: the gate's cookie is SameSite=Strict, and a page on another port of
+;;; 127.0.0.1 is the same site: the browser sends the cookie with its form.
+(deftest event-route-refuses-another-origin-test
+  (with-gallery-run (run backend :counter)
+    (with-page (page backend :stream nil)
+      (flet ((post (&rest headers)
+               (values (request (page-client page) :post (page-event-url page)
+                                                   :headers headers
+                                                   :form-data '(("handle" . "3") ("event" . "click") ("commit" . "1"))))))
+        (ok (eql (post '("Sec-Fetch-Site" . "same-site") '("Origin" . "http://127.0.0.1:1")) 403)
+            "another local port")
+        (ok (eql (post '("Origin" . "http://127.0.0.1:1")) 403) "without Fetch Metadata")
+        (ok (eql (post '("Sec-Fetch-Site" . "same-origin") (cons "Origin" (origin backend))) 204)
+            "the page itself")))))
+
 (deftest csp-test
   (dolist (name (gal:gallery-names))
     (testing (format nil "~(~A~)" name)
