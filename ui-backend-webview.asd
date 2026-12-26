@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -16,8 +16,7 @@
                (:version "http-server-backend-hunchentoot" "0.6.4")
                (:version "secrets-protocol" "0.4.0")
                (:version "crypto-backend-ironclad" "0.6.0")
-               (:version "json-protocol" "0.15.0")
-               (:version "json-backend-jzon" "0.12.0")
+               (:version "json-protocol" "0.22.0")
                (:version "process-protocol" "0.14.0")
                (:version "process-backend-uiop" "0.6.0")
                "bordeaux-threads")
