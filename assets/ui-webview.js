@@ -1,7 +1,7 @@
 /* ui-webview.js -- the one static script of ui-backend-webview. MIT licence.
  *
  * Served from 'self' by the canvas asset route; evaluates nothing and writes no
- * markup: htmx does every swap. It does three things.
+ * markup: htmx does every swap. It does four things.
  *
  * 1. Reports what the user does. A node is an element with id "ui-<handle>";
  *    its data-ui-events lists the event kinds it reports now. A report is a
@@ -20,6 +20,8 @@
  *      - the application (handle 0): "app-appearance", "app-scale", "shortcut"
  * 2. Keeps data-ui-commit of #ui-0 at the id of the last commit frame.
  * 3. Moves the keyboard focus on a "focus" event of the commit stream.
+ * 4. Draws marks for what is typed into a textarea[data-ui-secret]: HTML has no
+ *    password type for it, and the page's CSP allows no style attribute.
  */
 (function () {
   "use strict";
@@ -286,6 +288,12 @@
     };
     watchScale();
   }
+
+  /* ---- secrets ---- */
+
+  var secrets = new CSSStyleSheet();
+  secrets.replaceSync("textarea[data-ui-secret] { -webkit-text-security: disc; }");
+  document.adoptedStyleSheets = document.adoptedStyleSheets.concat(secrets);
 
   /* ---- the commit stream ---- */
 

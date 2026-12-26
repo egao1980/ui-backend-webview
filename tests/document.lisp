@@ -139,3 +139,39 @@ control, or in its text."
         (testing "the agent tree redacts it"
           (ok (eq (getf (within-deadline (ui:ui-tree :run run :root '("main" "password"))) :value)
                   :redacted)))))))
+
+(defparameter +secret-texts+
+  '("hunter2" "4711" "1999-12-31" "open sesame" "swordfish" "xyzzy" "plugh")
+  "What the nodes of SECRETS-DEMO hold.")
+
+(deftest secret-of-every-kind-test
+  ;; #17: searched in the page, in every frame and in a fresh document
+  (with-webview-run (run backend (make-instance 'secrets-demo))
+    (with-page (page backend)
+      (flet ((element (key) (path-element page run (list "main" key)))
+             (leaks () (remove-if-not (lambda (text) (anywhere-p text page)) +secret-texts+)))
+        (testing "the first paint"
+          (ok (null (leaks)))
+          (dolist (key '("p" "n" "d"))
+            (ok (equal (attr (control-of (element key)) "type") "password")))
+          (ok (equal (attr (control-of (element "a")) "data-ui-secret") ""))
+          (ok (null (attr (control-of (element "open")) "data-ui-secret")))
+          (ok (notany (lambda (option) (attr option "selected")) (tagged (element "s") "option"))
+              "no option is marked as the chosen one")
+          (ok (equal (text (element "b")) "********"))
+          (ok (equal (text (element "c")) "********"))
+          (ok (equal (attr (element "row") "aria-label") "named end")
+              "a merged name leaves the secret text out"))
+        (testing "a node mounted later comes in a frame"
+          (fire page (handle-of run '("main" "next")) "click")
+          (ok (next-frame page))
+          (ok (search "********" (text (element "alert"))))
+          (ok (null (leaks))))
+        (testing "typed by the person, set by an agent"
+          (loop for (key typed set) in '(("p" "typed-one" "agent-one") ("n" "1234567" "7654321")
+                                         ("a" "typed-two" "agent-two"))
+                do (ok (eql (fire page (handle-of run (list "main" key)) "change" :value typed) 204))
+                   (within-deadline (ui:ui-act (list "main" key) :change :value set :run run))
+                   (ok (sync-page page run))
+                   (ok (not (anywhere-p typed page)))
+                   (ok (not (anywhere-p set page)))))))))
