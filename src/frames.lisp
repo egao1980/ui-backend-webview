@@ -119,7 +119,15 @@ no number."
                (loop for entry in tops
                      for old in shown
                      unless (and old (string= old (element-html (entry-element backend entry))))
-                       collect entry)))))
+                       collect entry)))
+    (dolist (handle handles)
+      (let ((entry (find-entry backend handle)))
+        (when (and entry (entry-layouts entry))
+          ;; it tells the program sizes: not in the middle of a commit
+          (ui:ui-run-enqueue-call (backend-run backend)
+                                  (lambda ()
+                                    (when (eq entry (find-entry backend handle))
+                                      (lay-out-again (entry-node entry) backend entry)))))))))
 
 (defmethod ui:backend-commit ((backend webview-backend))
   (flush backend)

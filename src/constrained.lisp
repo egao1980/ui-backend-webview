@@ -13,21 +13,17 @@
 ;;; What is secret is measured as the page shows it: marks, however long the text is.
 
 (defmethod node-markup ((node ui-layout:constrained) entry children)
-  ;; a frame goes out for markup that changed: so other constraints are other markup
-  (declare (ignore children))
-  (with-attributes (call-next-method)
-    "data-ui-constrained" (princ-to-string
-                           (sxhash (with-standard-io-syntax
-                                       (prin1-to-string (entry-prop entry :constraints)))))))
+  (declare (ignore entry children))
+  (with-attributes (call-next-method) "data-ui-constrained" ""))
 
 (defstruct solving
   "A layout-session and what it was last asked."
   (session nil) (asked nil) (feasible t))
 
 (defstruct placing
-  "What a container keeps for a page: the layout at the height it has, and the one
-as high as the contents."
-  page (placed (make-solving)) (natural (make-solving)) (warned nil))
+  "What a container keeps for a page: the layout at the height it has, the one as high
+as the contents, and what the page measured last with the constraints it was for."
+  page (placed (make-solving)) (natural (make-solving)) (warned nil) constraints measured)
 
 (defun solve-boxes (solving constraints content width height)
   "=> the rectangles of the last layout that could hold."
@@ -103,6 +99,8 @@ dropped."
                         collect (append (list key) (and natural (list :natural-width natural))
                                         (list :min-width (or least 0) :natural-height (or high 0)))))
          (natural (placing-natural placing)))
+    (setf (placing-constraints placing) constraints
+          (placing-measured placing) (list width height given sizes))
     (solve-boxes natural (append constraints (inside-constraints (mapcar #'car children))) content width :natural)
     (let* ((needed (ceiling (or (second (ui-layout:layout-session-size (solving-session natural))) 0)))
            (height (if given height (max height needed)))
@@ -113,3 +111,13 @@ dropped."
               (loop for (key . rectangle) in (ui-layout:pixel-rectangles rectangles)
                     for handle = (cdr (assoc key children :test #'equal))
                     when handle collect (cons handle rectangle))))))
+
+(defmethod lay-out-again ((node ui-layout:constrained) backend entry)
+  (dolist (placing (entry-layouts entry))
+    (destructuring-bind (width height given sizes) (placing-measured placing)
+      ;; a child it did not measure is new in the page, which then measures again
+      (unless (or (equal (placing-constraints placing) (entry-prop entry :constraints))
+                  (loop for child in (entry-child-entries backend entry)
+                          thereis (not (assoc (entry-handle child) sizes))))
+        (multiple-value-call #'tell-layout backend entry (placing-page placing)
+                             (lay-out node backend entry (placing-page placing) width height given sizes))))))

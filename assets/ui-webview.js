@@ -1605,7 +1605,7 @@
     if (!box.places) {
       inBox(el).forEach(function (child) {
         setStyle(child, LOOSE);
-        fieldsOf(child).forEach(function (field) { field.style.width = ""; });
+        fieldsOf(child).forEach(function (field) { setStyle(field, { width: "", maxWidth: "" }); });
       });
       setStyle(el, { position: "", height: inPlace(el) ? el.style.height : "" });
       return;
@@ -1619,7 +1619,9 @@
         setStyle(child, { position: "absolute", left: place[0] + "px", top: place[1] + "px",
                           width: place[2] + "px", height: place[3] + "px", margin: "0",
                           boxSizing: "border-box", maxHeight: "none", maxWidth: "none" });
-        fieldsOf(child).forEach(function (field) { setStyle(field, { width: "100%", boxSizing: "border-box" }); });
+        fieldsOf(child).forEach(function (field) {
+          setStyle(field, { width: "100%", maxWidth: "none", boxSizing: "border-box" });
+        });
         if (!child.matches(SCROLLED) && !child.matches(BOX)) {
           child.style.overflow = "clip";
           child.style.overflowClipMargin = "4px";       /* the ring of the focus */

@@ -206,7 +206,7 @@ return [r.left - p.left, r.top - p.top, r.width, r.height].map(Math.round).join(
                                                    (>= (height "scroll") 50))))))
     (resize-page browser 600 500)
     (let ((field (handle-of run '("w" "form" "field"))) (scroll (handle-of run '("w" "form" "scroll"))))
-      (ok (rect-eventually (lambda (l tp w h) (declare (ignore tp h)) (and (= l 0) (> w 350))) browser run "w" "form" "field")
+      (ok (rect-eventually (lambda (l tp w h) (declare (ignore tp h)) (and (= l 0) (< 350 w 560))) browser run "w" "form" "field")
           "a field takes the width it is given")
       (ok (js browser "document.querySelector('#ui-~D input').getBoundingClientRect().width > 350" field))
       (ok (js-eventually browser t "(function (e) { return e.clientHeight > 250 && e.scrollHeight > e.clientHeight; })(document.getElementById('ui-~D'))" scroll)
@@ -277,6 +277,30 @@ return [r.left - p.left, r.top - p.top, r.width, r.height].map(Math.round).join(
         (resize-page browser 400 400)
         (follow nil)
         (ok (rect-eventually (lambda (l tp w h) (declare (ignore w h)) (and (= l 0) (> tp 0))) browser run "w" "box" "b"))))))
+
+(deftest browser-other-constraints-redraw-nothing-test
+  ;; a frame would empty a secret field, and break a drag or an open list
+  (with-boxes-browser (run browser
+                           (lambda (model)
+                             (list (ui-layout:constrained
+                                    (list (ui:text-input "pin" :key "pin" :label "PIN" :a11y '(:secret t))
+                                          (ui:text "facts" :key "facts"))
+                                    :key "box"
+                                    :constraints (append '((= (left "pin") 0) (= (top "pin") 0) (= (right "facts") (width :self)))
+                                                         (if (getf model :below)
+                                                             '((= (right "pin") (width :self)) (= (left "facts") 0) (= (top "facts") (bottom "pin")))
+                                                             '((= (width "facts") 100) (= (right "pin") (left "facts")) (= (top "facts") 0))))))))
+    (resize-page browser 900 400)
+    (ok (rect-eventually (lambda (l tp w h) (declare (ignore l tp h)) (> w 700)) browser run "w" "box" "pin"))
+    (let ((input (format nil "document.querySelector('#ui-~D input')" (handle-of run '("w" "box" "pin")))))
+      (ok (js browser "~A.getBoundingClientRect().width > 700" input) "the control is as wide as its field")
+      (js browser "window.pin = ~A, pin.focus(), true" input)
+      (type-text browser "1843")
+      (loop repeat 5 for below = t then (not below)
+            do (on-ui run (lambda () (ui:ui-send (list :put :below below) run)))
+               (ok (rect-eventually (lambda (l tp w h) (declare (ignore w h)) (if below (and (= l 0) (> tp 0)) (and (> l 700) (= tp 0))))
+                                    browser run "w" "box" "facts")))
+      (ok (equal "1843 true" (js browser "[pin.value, pin === ~A && pin === document.activeElement].join(' ')" input))))))
 
 (deftest browser-secret-layout-test
   (let ((places (loop for text in '("x" "a much, much longer secret text")

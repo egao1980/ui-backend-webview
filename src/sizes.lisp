@@ -14,6 +14,14 @@ none when there is no layout to show.")
     (declare (ignore node backend entry page width height given sizes))
     nil))
 
+(defgeneric lay-out-again (node backend entry)
+  (:documentation "UI thread, after a frame that may have changed NODE, the container
+ENTRY: tell each page that measured it the new places, if they are others. A change
+of the layout alone draws nothing again, so what is typed or open in it stays.")
+  (:method (node backend entry)
+    (declare (ignore node backend entry))
+    nil))
+
 (defparameter +early-events+ 64
   "How many events are kept at most for pages whose stream is not open.")
 
@@ -24,6 +32,16 @@ EVENT waits for it, among the newest +EARLY-EVENTS+."
     (setf (backend-early-events backend)
           (nthcdr (max 0 (- (length early) +early-events+)) early))))
 
+(defun tell-layout (backend entry page needed height rectangles)
+  (let ((event (sse:make-sse-event
+                :event "layout"
+                :data (json:encode (vector (entry-handle entry) needed height
+                                           (map 'vector (lambda (r) (coerce r 'vector)) rectangles))))))
+    (bt:with-lock-held ((backend-lock backend))
+      (if (page-mailbox backend page)
+          (post-event backend event page)
+          (keep-event backend event page)))))
+
 (defun hear-sizes (backend page handle width height given sizes)
   "UI thread: PAGE measured the container HANDLE. It gets the answer in any case: it
 waits for one before it measures again."
@@ -32,13 +50,7 @@ waits for one before it measures again."
       (multiple-value-bind (needed height rectangles)
           (lay-out (entry-node entry) backend entry page width height given sizes)
         (when needed
-          (let ((event (sse:make-sse-event
-                        :event "layout"
-                        :data (json:encode (vector handle needed height (map 'vector (lambda (r) (coerce r 'vector)) rectangles))))))
-            (bt:with-lock-held ((backend-lock backend))
-              (if (page-mailbox backend page)
-                  (post-event backend event page)
-                  (keep-event backend event page)))))))))
+          (tell-layout backend entry page needed height rectangles))))))
 
 (deftype pixels ()
   "A size a page can have."

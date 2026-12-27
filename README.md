@@ -16,6 +16,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 |--------|-------|
 | `ui-backend-webview` | the backend class, every backend generic function, the loopback server, the static script, the `:browser` mode. No native library |
 | `ui-backend-webview/window` | the `:helper` and `:in-process` modes and `backend-capture`, on [cl-stack-webview](https://github.com/egao1980/cl-stack-webview). Loading it is what makes the two modes available |
+| `ui-backend-webview/layout` | ui-layout's `constrained` container (0.8.0). A program without one does not load ui-layout |
 | `ui-backend-webview/tests` | the tests: `cl-repo test --system ui-backend-webview` |
 
 ## Modes
@@ -55,7 +56,34 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - The page shows `********` for every text of such a node: labels, titles, cells, pairs, code. The choice of a checkbox, a select or tabs is left out.
   - A field keeps what a person needs to fill it in: caption, placeholder, error, options. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script).
   - What is typed goes from the page to the program and never back. So a frame that draws a secret field again shows it empty, and a secret checkbox unchecked.
-  - `ui-capture` is refused with the reason `:secret` while a secret node is mounted: the picture is of the whole window, with captions and one mark for each letter.
+  - `ui-capture` is refused with the reason `:secret` while a secret node is mounted: the picture is of the whole window, with captions and one mark for each letter. Why the nodes are not covered instead: [#21](https://github.com/egao1980/ui-backend-webview/issues/21).
+- **Caret and selection of a text field, for agents** (0.8.0): text inputs and textareas have `:caret` and `:selection` in `ui-tree`, and the actions `:select-text` and `:insert-text`.
+  - The places are Lisp characters. The browser counts UTF-16 units; the backend converts.
+  - The page itself inserts, into the text that is there. So a letter typed after the agent read the tree is not lost: the program gets one `:change` with both. One undo takes the insert back, and what the person typed before it is a step of its own.
+  - The keyboard focus stays where it is, also when that is another field.
+  - Before a page has told where its caret is, and when it has closed, the two actions are not offered. With several pages open the last one that told counts.
+  - The UI thread waits for the page, usually a few milliseconds. The act is refused (`ui-not-actionable`) with `:unanswered` after 3 seconds, and with `:composing` when an input method is still at work after 2. A page that does the insert after all reports it as a change.
+  - Of a secret field an agent gets no caret and no selection. `:insert-text` works.
+- **Layout by constraints** (0.8.0): ui-layout's `constrained` container, in the system `ui-backend-webview/layout`.
+
+  ```lisp
+  ;; :depends-on ("ui-backend-webview/layout")
+  (ui-layout:constrained
+   (list (ui:text-input "name" :key "field" :label "Name") (ui:button "Save" :key "save"))
+   :key "form"
+   :constraints '((= (left "field") 0) (= (top "field") 0)
+                  (= (right "field") (- (left "save") 8))
+                  (= (right "save") (width :self)) (= (top "save") 0)))
+  ```
+
+  - The page measures, Lisp solves, and the rectangles go back without a swap. A constraint's unit is a CSS pixel; edges are on whole pixels, so neighbours neither overlap nor leave a gap.
+  - The first container of the only window fills it; elsewhere, and when the window is too small, a container is as high as its contents. In a row it has no width of its own: give it one.
+  - A field takes the width it is given and moves nothing while someone types. A `scroll` fills the height it is given. A child is cut at its rectangle.
+  - The sizes are view facts of the view `:display` (`ui-layout:layout-fact-name`), so a program can change its layout with the width. Other constraints alone draw nothing again: what is typed or open in the container stays. With several pages open each has its own layout, and the facts are those of the page that measured last.
+  - A secret text is measured as the marks the page shows, so neither a place nor a fact tells its length.
+  - A layout that cannot hold keeps the last rectangles (a stack when there are none yet) and logs ui-layout's report as a warning, once until a layout holds again.
+  - A new width is on screen in about 7 ms, 25 ms at worst, for the two programs of `ui-layout/gallery`, and in about 40 ms for 30 texts of equal width in a row (headless Chrome, Windows).
+  - Without the system, a `constrained` container is a stack.
 - **Modal surfaces** (0.5.0). An alert, a file chooser and a dialog (not one with `:modal nil`) are `<dialog>` elements that the static script shows with `showModal`.
   - The surface is in view when it mounts and has the focus. What lies behind it cannot be clicked or focused, and its menu shortcuts do not fire. When the surface goes, the focus is back where it was.
   - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.
@@ -79,7 +107,8 @@ Every node is shown; `:tooltip`, `:context-menu`, `:popover` and `:drag-and-drop
 | popover, dialog with `:modal nil` | a `popover` at its anchor or in the middle | Escape reports `:on-close`; for a popover, so does a press outside |
 | collection | the mounted rows, and one element as high as those that are not | |
 
-- **Shortcuts.** A menu item with a shortcut has `aria-keyshortcuts` (#11).
+- **Shortcuts.** A menu item with a shortcut has `aria-keyshortcuts` (#11). The chords are canvas-protocol's, and the script is tested against its `key-chords.json`: a key can be any one character, with combining marks too (0.8.0).
+  - `Mod+s` is Command on an Apple platform and Ctrl elsewhere, decided in the page, which also shows it so (0.8.0). In a `(shortcut "Mod+s" ...)` subscription `Mod` does not work yet ([ui-protocol#59](https://github.com/egao1980/ui-protocol/issues/59)): name both chords.
 - **Rows on request.** What is scrolled into view and not mounted is asked for with `:on-range`: the rows in view with a page before and a page after, at most 1000.
 - **The page is not believed.** A `pick`, `open`, `range`, `drop` or `change` that names a node or row that is not there, that is disabled or read-only, or that the selection mode does not allow is refused, and the run goes on. A gesture that the program's rules refuse is taken back in the page.
 - **Drops and the program's own rules (0.7.0).** A rule about `(:drop ID SOURCE POSITION)` judges a drop in the page: `SOURCE` is the node that was dragged. A node that is gone, or that no page was sent, is no source, and the drop is refused in any program. A node cannot be dropped on itself.
