@@ -14,7 +14,6 @@
 
 (defparameter +script+ "ui-webview.js")
 
-(defparameter +stylesheet+ "ui-webview.css")
 (defparameter +first-paint-seconds+ 5
   "How long a document request waits for the first commit.")
 (defparameter +keepalive-seconds+ 1
@@ -75,9 +74,6 @@ are one contract in two files."
 (canvas:register-asset +script+ :system "ui-backend-webview" :file "assets/ui-webview.js"
                                 :content-type "text/javascript" :license "MIT")
 
-(canvas:register-asset +stylesheet+ :system "ui-backend-webview" :file "assets/ui-webview.css"
-                                    :content-type "text/css" :license "MIT")
-
 ;;; ---- handlers ----
 
 (defun page-number (string)
@@ -98,9 +94,7 @@ are one contract in two files."
                            (< (get-internal-real-time) deadline))
                 do (bt:condition-wait (backend-published backend) lock :timeout 0.1))
           (values (backend-commit-number backend) (backend-snapshot backend)))
-      (list (tag "link" (list :rel "stylesheet"
-                              :href (canvas:resolve-asset-url canvas:*canvas-resolver* +stylesheet+)))
-            (tag "div" (list :hx-ext "sse"
+      (list (tag "div" (list :hx-ext "sse"
                              :sse-connect (canvas:canvas-url 'ui-frames :commit commit)
                              :sse-swap "commit,focus"
                              :hx-swap "none"))

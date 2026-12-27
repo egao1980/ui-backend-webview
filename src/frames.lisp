@@ -286,36 +286,20 @@ unless that node has another menu, or none, or cannot be used."
         (values (list (key-path backend at)) t)
         (values nil nil))))
 
-(defun own-drop-rules-p (run)
-  "True when RUN's program has event rules of its own about the source of a drop.
-The run judges those for a view's event and an agent's, but UI-DISPATCH has no way
-to name the source of the display's."
-  (labels ((about-drop-p (form)
-             (and (consp form)
-                  (or (and (eq (first form) :drop) (consp (rest form)))
-                      (loop for rest = form then (cdr rest)
-                            while (consp rest) thereis (about-drop-p (car rest)))))))
-    (some #'about-drop-p (set-difference (ui:ui-run-event-rules run) (ui:ui-event-rules) :test #'equal))))
-
 (defun drop-payload (backend entry source position child)
   "The payload of a :DROP on ENTRY's node of the node with the handle SOURCE, at
 POSITION of the child with the handle CHILD (0: the node itself). => the payload,
-and true unless there is nothing to drag, no such child, or a rule against it."
+and true unless there is nothing to drag or no such child. What may be dropped
+where is for the run's rules."
   (let* ((from (find-entry backend source))
          (payload (and from (usable-p backend from) (entry-prop from :drag)))
          (at (and (plusp child) (find-entry backend child))))
-    (cond ((or (null payload)
-               (eq from entry)          ; the run's default rule
-               (if (zerop child)
-                   (not (eq position :on))
-                   (not (and at (eq (entry-above backend at) entry) (usable-p backend at)))))
-           (values nil nil))
-          ((own-drop-rules-p (backend-run backend))
-           (unless (shiftf (backend-drops-refused backend) t)
-             (ui:ui-backend-warn (backend-run backend) :drop
-                                 :message "Drops in the page are refused: the program's rules about them cannot be asked."))
-           (values nil nil))
-          (t (values (list payload position (and at (entry-key backend at))) t)))))
+    (if (and payload
+             (if (zerop child)
+                 (eq position :on)
+                 (and at (eq (entry-above backend at) entry) (usable-p backend at))))
+        (values (list payload position (and at (entry-key backend at))) t)
+        (values nil nil))))
 
 (defun event-payload (backend entry kind arguments)
   "What UI-DISPATCH gets for KIND on ENTRY's node, the echo written first.
@@ -396,7 +380,9 @@ back in the page."
             ;; before the page had the mark
             (let ((ui:*ui-display-commit* (and (entry-prop entry :read-only)
                                                (< commit (entry-marked-at entry))
-                                               (entry-editable-in entry))))
+                                               (entry-editable-in entry)))
+                  ;; so that the rules about (:drop EVENT SOURCE POSITION) judge it
+                  (ui:*ui-drop-source* (and (kind-in-p kind "drop") (first arguments))))
               (apply #'ui:ui-dispatch run handle
                      (if (and combobox (kind-in-p kind "pick")) :change (event-keyword kind))
                      payload))

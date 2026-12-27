@@ -51,9 +51,11 @@
 
 (defmethod node-markup ((node ui:switch) entry children)
   (declare (ignore children))
-  (canvas:render (canvas:switch (entry-prop entry :name)
-                   :label (entry-prop entry :label)
-                   :value (or (entry-prop entry :value) "on"))))
+  ;; canvas.css draws the switch where the input has data-switch
+  (rewrite-control (canvas:render (canvas:switch (entry-prop entry :name)
+                                    :label (entry-prop entry :label)
+                                    :value (or (entry-prop entry :value) "on")))
+                   (lambda (control) (with-attributes control "data-switch" t))))
 
 (defmethod node-markup ((node ui:radio-group) entry children)
   (declare (ignore children))

@@ -85,6 +85,18 @@ test. There is no CSP violation when it ends."
           (stack-browser:click-element browser (node-id run "files" "a") :count 2)
           (ok (message-arrives run '(:run "a")) "a double click activates"))))))
 
+(deftest browser-widths-test
+  (with-vocabulary-browser (run browser)
+    (flet ((width (selector) (js browser "document.querySelector('~A').getBoundingClientRect().width" selector)))
+      (let* ((files (node-id run "files"))
+             (container (js browser "(e => { const s = getComputedStyle(e); return e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) })(document.querySelector('~A').parentElement)"
+                            files))
+             (field (format nil "~A input" (node-id run "fruit")))
+             (limit (js browser "32 * parseFloat(getComputedStyle(document.documentElement).fontSize)")))
+        (ok (< limit container) "there is more room than a field takes")
+        (ok (< (abs (- container (width files))) 1) "a list fills its container")
+        (ok (<= (width field) limit) "a field does not")))))
+
 (deftest browser-tree-test
   (with-vocabulary-browser (run browser)
     (let ((tree (node-id run "mail")))

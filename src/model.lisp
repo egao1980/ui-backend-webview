@@ -165,7 +165,6 @@ mark on a container, or a move, concerns everything below."
   (clrhash (backend-entries backend))
   (setf (gethash 0 (backend-entries backend)) (make-entry 0 nil '())
         (backend-unsettled backend) '()
-        (backend-drops-refused backend) nil
         (backend-dirty backend) (list 0)))
 
 ;;; ---- the five ops ----
