@@ -379,15 +379,17 @@ table is sorted by NAME ascending now."
              (tag "div" (list :role "menu" :aria-label label) children)))))
 
 (defun aria-chord (chord)
-  "CHORD as aria-keyshortcuts has it: Control where canvas-protocol says Ctrl."
-  (let ((chord (show chord)))
-    (if (eql 0 (search "Ctrl+" chord))
-        (concatenate 'string "Control+" (subseq chord 5))
-        chord)))
+  "CHORD, without Mod, as aria-keyshortcuts has it: Control where canvas-protocol
+says Ctrl."
+  (if (eql 0 (search "Ctrl+" chord))
+      (concatenate 'string "Control+" (subseq chord 5))
+      chord))
 
 (defmethod node-markup ((node ui:menu-item) entry children)
   (declare (ignore children))
   (let* ((shortcut (entry-prop entry :shortcut))
+         ;; what Mod is on most platforms; on Apple's the static script says it
+         (keys (and shortcut (canvas:resolve-key-chord (show shortcut) :other)))
          (above (entry-above *rendering* entry))
          (role (and above (typep (entry-node above) 'ui:menu)
                     (case (entry-prop entry :kind)
@@ -398,11 +400,11 @@ table is sorted by NAME ascending now."
          (marks (and role (string/= role "menuitem"))))
     (tag "button" (list :type "button" :role role :data-ui-send "click"
                         :data-ui-shortcut shortcut
-                        :aria-keyshortcuts (and shortcut (aria-chord shortcut))
+                        :aria-keyshortcuts (and keys (aria-chord keys))
                         :aria-checked (and marks checked)
                         :aria-pressed (and (not marks) (entry-prop entry :checked) "true"))
          (show (entry-prop entry :label))
-         (and shortcut (list " " (tag "kbd" '() (show shortcut)))))))
+         (and keys (list " " (tag "kbd" '() keys))))))
 
 (defmethod node-markup ((node ui:menu-separator) entry children)
   (declare (ignore entry children))

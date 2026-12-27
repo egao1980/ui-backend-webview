@@ -10,16 +10,27 @@
 ;;; The UI thread never writes to a socket: a stream's own thread sends what
 ;;; its mailbox holds (server.lisp).
 
-(defstruct (mailbox (:constructor make-mailbox ()))
+(defstruct (mailbox (:constructor make-mailbox (&optional page)))
+  page                                  ; the number the document gave the page
   (events '() :type list)
   (condition (bt:make-condition-variable :name "ui-backend-webview stream"))
   (closed nil))
 
-(defun post-event (backend event)
-  "Lock held: put EVENT into every mailbox."
+;;; What the UI thread asks of a page (text.lisp), and what came back: the FIELDS
+;;; the page then showed, none when it did not do it.
+(defstruct (question (:constructor make-question (id))) id (answer nil))
+(defstruct (answer (:constructor make-answer (commit serial fields))) commit serial fields)
+
+(defmethod print-object ((answer answer) stream)
+  ;; no fields: one can be a secret's
+  (print-unreadable-object (answer stream :type t :identity t)))
+
+(defun post-event (backend event &optional page)
+  "Lock held: put EVENT into every mailbox, or into that of PAGE alone."
   (dolist (box (backend-streams backend))
-    (setf (mailbox-events box) (append (mailbox-events box) (list event)))
-    (bt:condition-notify (mailbox-condition box))))
+    (when (or (null page) (eql page (mailbox-page box)))
+      (setf (mailbox-events box) (append (mailbox-events box) (list event)))
+      (bt:condition-notify (mailbox-condition box)))))
 
 (defun commit-event (number elements)
   "The frame of commit NUMBER: each of ELEMENTS as an out-of-band outerHTML swap."
@@ -28,11 +39,11 @@
                                  elements)
                          :id (princ-to-string number)))
 
-(defun open-mailbox (backend seen)
+(defun open-mailbox (backend seen &optional page)
   "Register a stream whose page shows commit SEEN (an integer, or NIL when it did
 not say). A page that is not at the current commit gets one full frame first.
 A stream that comes after the server was stopped is closed at once."
-  (let ((box (make-mailbox)))
+  (let ((box (make-mailbox page)))
     (bt:with-lock-held ((backend-lock backend))
       (let ((commit (backend-commit-number backend))
             (snapshot (backend-snapshot backend)))
@@ -42,12 +53,20 @@ A stream that comes after the server was stopped is closed at once."
                (when (and snapshot (plusp commit) (not (eql seen commit)))
                  (push (commit-event commit (list (application-root snapshot commit (backend-event-path backend))))
                        (mailbox-events box)))
+               (when page
+                 (loop for (for . event) in (backend-early-events backend)
+                       when (eql for page) collect event into events
+                       finally (setf (mailbox-events box) (append (mailbox-events box) events)))
+                 (setf (backend-early-events backend)
+                       (remove page (backend-early-events backend) :key #'car)))
                (push box (backend-streams backend))))))
     box))
 
 (defun close-mailbox (backend box)
   (bt:with-lock-held ((backend-lock backend))
-    (setf (backend-streams backend) (remove box (backend-streams backend)))))
+    (setf (backend-streams backend) (remove box (backend-streams backend)))
+    ;; nobody waits for a page that has gone
+    (bt:condition-notify (backend-answered backend))))
 
 (defun take-events (backend box seconds)
   "Wait up to SECONDS for events in BOX. => the events in order, and true when
@@ -100,7 +119,15 @@ no number."
                (loop for entry in tops
                      for old in shown
                      unless (and old (string= old (element-html (entry-element backend entry))))
-                       collect entry)))))
+                       collect entry)))
+    (dolist (handle handles)
+      (let ((entry (find-entry backend handle)))
+        (when (and entry (entry-layouts entry))
+          ;; it tells the program sizes: not in the middle of a commit
+          (ui:ui-run-enqueue-call (backend-run backend)
+                                  (lambda ()
+                                    (when (eq entry (find-entry backend handle))
+                                      (lay-out-again (entry-node entry) backend entry)))))))))
 
 (defmethod ui:backend-commit ((backend webview-backend))
   (flush backend)
@@ -400,10 +427,11 @@ back in the page."
           (ui:ui-dispatch run handle :range 0
                           (min +first-rows+ (or (entry-prop entry :total) +first-rows+))))))))
 
-(defun deliver-event (backend handle kind arguments commit)
-  "UI thread, between batches' ops: one event of a page that showed COMMIT. An
-event for a handle that is not mounted, or of a kind its node does not list now,
-is dropped."
+(defun deliver-event (backend handle kind arguments commit serial)
+  "UI thread, between batches' ops: one event of a page that showed COMMIT, the
+request SERIAL. An event for a handle that is not mounted, or of a kind its node
+does not list now, is dropped, and so is a change that an agent's insert into the
+same field overtook: the text of the insert holds it."
   (let ((run (backend-run backend)))
     (when (and run (ui:ui-run-live-p run))
       (if (zerop handle)
@@ -411,7 +439,8 @@ is dropped."
           (let ((entry (find-entry backend handle)))
             (when (and entry
                        (usable-p backend entry)
-                       (member kind (listed-kinds entry commit) :test #'string=))
+                       (member kind (listed-kinds entry commit) :test #'string=)
+                       (not (and (kind-in-p kind "change") (< serial (entry-inserted-at entry)))))
               (dispatch-page-event backend entry kind arguments commit)))))))
 
 ;;; ---- an agent's action, focus ----
@@ -427,13 +456,17 @@ is dropped."
                  (show-change backend entry prop value)
                  (flush backend)))
           (case action
+            ((:select-text :insert-text)
+             (return-from ui:backend-perform (perform-in-page backend entry action payload)))
             (:change (cond ((entry-secret-p entry))
                            ((typep node 'ui:combobox)
                             (choose-option backend entry (or (child-with-key backend entry value) value))
                             (flush backend))
                            ((typep node '(or ui:checkbox ui:switch)) (put :checked (and value t)))
                            ((typep node 'ui:split) (put :position value))
-                           ((input-entry-p entry) (put :value value))))
+                           ((input-entry-p entry) (progn
+                                                    (when (text-entry-p entry) (note-value backend entry value))
+                                                    (put :value value)))))
             (:search (unless (entry-secret-p entry) (put :text value)))
             (:toggle (let ((prop (typecase node (ui:details :open) (ui:tree-item :expanded))))
                        (when prop

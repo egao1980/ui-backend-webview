@@ -7,6 +7,7 @@
                     (#:htmx #:rpc-backend-htmx)
                     (#:htmx-canvas #:rpc-backend-htmx/canvas)
                     (#:rpc #:rpc-protocol)
+                    (#:sse #:sse-protocol)
                     (#:server #:http-server-protocol)
                     (#:secrets #:secrets-protocol)
                     (#:json #:json-protocol)

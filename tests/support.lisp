@@ -190,6 +190,9 @@ HANDLER-BIND: it sees the restarts)."
   response-headers   ; of the document
   commit             ; the last commit number seen
   event-url stream-url
+  text-url
+  sizes-url
+  number
   (frames nil)       ; every frame read, newest first: (type id data)
   reader stream thread
   (lock (bt:make-lock "page"))
@@ -224,7 +227,13 @@ the document, and (STREAM) the commit stream."
                               :response-headers (http:response-headers response)
                               :commit (parse-integer (attr app "data-ui-commit"))
                               :event-url (format nil "~A~A" (origin backend) (attr app "data-ui-event"))
-                              :stream-url (format nil "~A~A" (origin backend) (attr connect "sse-connect")))))
+                              :stream-url (format nil "~A~A" (origin backend) (attr connect "sse-connect"))
+                              :text-url
+                              (format nil "~A~A" (origin backend) (attr connect "data-ui-text"))
+                              :sizes-url
+                              (format nil "~A~A" (origin backend) (attr connect "data-ui-sizes"))
+                              :number
+                              (attr connect "data-ui-page"))))
         (when stream (connect-stream page))
         page))))
 
