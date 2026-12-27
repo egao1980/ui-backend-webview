@@ -184,8 +184,10 @@
         (ok (eql (within-deadline (ui:ui-call (lambda () 42) :run run :wait t)) 42)))
       (testing "BACKEND-WAKE: the UI thread does not sleep on queued work"
         (let ((start (get-internal-real-time)))
-          (dotimes (i 20)
-            (within-deadline (ui:ui-call (lambda () i) :run run :wait t)))
+          (within-deadline
+            ;; one deadline around all: its own polling is not what is measured
+            (dotimes (i 20)
+              (ui:ui-call (lambda () i) :run run :wait t)))
           (ok (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 2)
               "20 calls in under 2 s")))
       (testing "a message sent from another thread is a commit and a frame"
