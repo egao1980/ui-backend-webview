@@ -1,7 +1,7 @@
 /* ui-webview.js -- the one static script of ui-backend-webview. MIT licence.
  *
  * Served from 'self' by the canvas asset route; evaluates nothing and writes no
- * markup: htmx does every swap. It does ten things.
+ * markup: htmx does every swap. It does eleven things.
  *
  * 1. Reports what the user does. A node is an element with id "ui-<handle>";
  *    its data-ui-events lists the event kinds it reports now. A report is a
@@ -38,6 +38,11 @@
  * 8. Moves the divider of a split ("change"), and lays the panes out.
  * 9. Asks for rows in view that are not mounted ("range").
  * 10. Reports the "drop" of a dragged node, both by handle.
+ * 11. Tells what the text fields show and where their caret is, with a POST to
+ *    data-ui-text, whenever that changes, before the "change" of what is typed;
+ *    and does what a "text" event of the stream asks of one: "select" and
+ *    "insert", an agent's. The answer goes the same way, after all reports of
+ *    before. The places are UTF-16 units, as everywhere in a browser.
  * What it knows of these (cursor, open menu or list, scroll offsets) is view
  * state and outlives a swap; what is selected or open in a tree is the program's.
  */
@@ -87,7 +92,11 @@
     for (var i = 0; i < names.length; i++) {
       body.append(names[i], String(fields[names[i]]));
     }
-    var url = root.getAttribute("data-ui-event");
+    send(root.getAttribute("data-ui-event"), body);
+  }
+
+  /* One request at a time, in order. */
+  function send(url, body) {
     pending++;
     queue = queue.then(function () {
       return fetch(url, {
@@ -202,6 +211,10 @@
       openList(nodeOf(target));
       return;
     }
+    if (inserting) {
+      return;                       /* told with the answer */
+    }
+    tellTexts([target]);
     var value = target.type === "checkbox" ? target.checked : target.value;
     report(nodeOf(target), "change", { value: value });
   });
@@ -236,20 +249,26 @@
     "CapsLock": true, "Dead": true, "Unidentified": true, "Process": true
   };
 
-  /* The chord of canvas-keys.js: [Ctrl+][Alt+][Shift+][Meta+]KEY. */
+  /* One character: a base and its combining marks. A named key has several bases. */
+  var ONE_CHARACTER = /^\P{M}\p{M}*$/u;
+
+  /* The chord of canvas-keys.js, which keeps it to itself: [Ctrl+][Alt+][Shift+]
+     [Meta+]KEY. The tests run it against canvas-protocol's key-chords.json. */
   function chord(e) {
     var k = e.key;
     if (typeof k !== "string" || k.length === 0 || IGNORED[k] === true) {
       return null;
     }
-    var letter = k.length === 1 && k.toLowerCase() !== k.toUpperCase();
-    var shiftImplied = k.length === 1 && !letter && k !== " ";
+    k = k.normalize("NFC");
+    var single = ONE_CHARACTER.test(k);
+    var letter = single && k.toLowerCase() !== k.toUpperCase();
+    var shiftImplied = single && !letter && k !== " ";
     if (k === " ") {
       k = "Space";
     } else if (k === "+") {
       k = "Plus";
     } else if (letter) {
-      k = k.toLowerCase();
+      k = k.toLowerCase().normalize("NFC");
     }
     return (e.ctrlKey ? "Ctrl+" : "") +
       (e.altKey ? "Alt+" : "") +
@@ -257,11 +276,43 @@
       (e.metaKey ? "Meta+" : "") + k;
   }
 
+  var APPLE = /^(mac|iphone|ipad|ipod)/i.test(
+    (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "");
+
+  /* The chord to press for C: Mod is Meta (Command) on an Apple platform and
+     Ctrl elsewhere. */
+  function resolve(c) {
+    if (c.indexOf("Mod+") !== 0) {
+      return c;
+    }
+    var words = c.split("+");
+    words[0] = APPLE ? "Meta" : "Ctrl";
+    var key = words.pop();
+    return ["Ctrl", "Alt", "Shift", "Meta"].filter(function (m) {
+      return words.indexOf(m) >= 0;
+    }).concat(key).join("+");
+  }
+
+  /* The document says what Mod is where the platform is not Apple's. */
+  function arrangeShortcuts() {
+    if (!APPLE) {
+      return;
+    }
+    all("[data-ui-shortcut^='Mod+']").forEach(function (item) {
+      var c = resolve(item.getAttribute("data-ui-shortcut"));
+      var shown = item.querySelector("kbd");
+      item.setAttribute("aria-keyshortcuts", c.replace(/^Ctrl[+]/, "Control+"));
+      if (shown) {
+        shown.textContent = c;
+      }
+    });
+  }
+
   /* A modal surface stops the shortcuts of what lies behind it. */
   function bound(c) {
     var items = (topModal() || document).querySelectorAll("[data-ui-shortcut]");
     for (var i = 0; i < items.length; i++) {
-      if (items[i].getAttribute("data-ui-shortcut") === c && !items[i].disabled) {
+      if (resolve(items[i].getAttribute("data-ui-shortcut")) === c && !items[i].disabled) {
         return items[i];
       }
     }
@@ -389,13 +440,12 @@
     if (!node) {
       return null;
     }
-    var place = { id: node.id, index: controlsOf(node).indexOf(el), start: null, end: null };
-    place.text = formField(el) && el.type !== "checkbox" && el.type !== "radio" ? el.value : null;
-    try {
-      place.start = el.selectionStart;
-      place.end = el.selectionEnd;
-    } catch (ignored) { /* a control without a selection */ }
-    return place;
+    return {
+      id: node.id,
+      index: controlsOf(node).indexOf(el),
+      text: formField(el) && el.type !== "checkbox" && el.type !== "radio" ? el.value : null,
+      selection: selectionOf(el)
+    };
   }
 
   /* AGAIN: the focus was there before a swap, so nothing scrolls, and what was
@@ -410,11 +460,172 @@
     if (again && pending > 0 && typeof place.text === "string" && formField(control)) {
       control.value = place.text;
     }
-    if (typeof place.start === "number" && document.activeElement === control) {
-      try {
-        control.setSelectionRange(place.start, place.end);
-      } catch (ignored) { /* as above */ }
+    if (place.selection && document.activeElement === control && selectionOf(control)) {
+      select(control, place.selection);
     }
+  }
+
+  /* ---- text fields: the caret and the selection ---- */
+
+  /* The selection of the field EL: { start, end, back }, BACK when the caret is at
+     the start; null for a control that has none. */
+  function selectionOf(el) {
+    var start = null;
+    try {
+      start = el.selectionStart;
+    } catch (ignored) { /* as null */ }
+    return typeof start !== "number" ? null
+      : { start: start, end: el.selectionEnd, back: el.selectionDirection === "backward" };
+  }
+
+  /* The nearest place at or before AT that is not inside a character. */
+  function boundary(text, at) {
+    var place = Math.min(at, text.length);
+    return /[\uDC00-\uDFFF]/.test(text.charAt(place)) && /[\uD800-\uDBFF]/.test(text.charAt(place - 1))
+      ? place - 1 : place;
+  }
+
+  function select(el, selection) {
+    el.setSelectionRange(boundary(el.value, selection.start), boundary(el.value, selection.end),
+                         selection.back ? "backward" : "forward");
+  }
+
+  /* RUN, and leave the keyboard focus where it was: some engines move it with
+     the selection. */
+  function keepingFocus(run) {
+    var was = document.activeElement;
+    run();
+    if (document.activeElement !== was) {
+      if (was && was !== document.body) {
+        was.focus({ preventScroll: true });
+      } else {
+        document.activeElement.blur();
+      }
+    }
+  }
+
+  function textField(el) {
+    return formField(el) && el.closest("[data-ui-role='textbox']") !== null && selectionOf(el) !== null;
+  }
+
+  function textFields() {
+    return all("[data-ui-role='textbox'] input, [data-ui-role='textbox'] textarea").filter(textField);
+  }
+
+  var told = new WeakMap();         /* control -> what was told of it last */
+
+  function textState(el) {
+    var at = selectionOf(el);
+    return [handleOf(nodeOf(el)), el.value, at.back ? at.end : at.start, at.back ? at.start : at.end];
+  }
+
+  /* Tell what CONTROLS show, those of which it is news. With ANSWER, [id, action],
+     all of them, as the answer. */
+  function tellTexts(controls, answer) {
+    var root = app();
+    var stream = document.querySelector("[data-ui-text]");
+    var fields = controls.filter(textField).map(function (el) {
+      var state = textState(el);
+      var sign = JSON.stringify(state);
+      var news = told.get(el) !== sign;
+      told.set(el, sign);
+      return news || answer ? state : null;
+    }).filter(Boolean);
+    if (!root || !stream || (fields.length === 0 && !answer)) {
+      return;
+    }
+    var body = new URLSearchParams();
+    body.append("page", stream.getAttribute("data-ui-page"));
+    body.append("commit", root.getAttribute("data-ui-commit") || "0");
+    body.append("fields", JSON.stringify(fields));
+    if (answer) {
+      body.append("answer", String(answer[0]));
+      body.append("action", answer[1]);
+    }
+    send(stream.getAttribute("data-ui-text"), body);
+  }
+
+  document.addEventListener("selectionchange", function (e) {
+    var el = element(e.target) || document.activeElement;
+    if (!inserting && el && textField(el)) {
+      tellTexts([el]);
+    }
+  });
+
+  /* The places in the fields that a swap replaces; the one with the focus is
+     put back with it. */
+  var selections = [];
+
+  function keepSelections() {
+    selections = textFields().map(function (el) {
+      return { el: el, id: nodeOf(el).id, selection: selectionOf(el) };
+    });
+  }
+
+  function putSelections() {
+    keepingFocus(function () {
+      selections.forEach(function (kept) {
+        var node = kept.el.isConnected ? null : byId(kept.id);
+        var el = node && controlsOf(node).filter(textField)[0];
+        if (el) {
+          select(el, kept.selection);
+        }
+      });
+    });
+    selections = [];
+  }
+
+  var inserting = false;
+  var composing = false;            /* an input method is at work */
+
+  document.addEventListener("compositionstart", function () { composing = true; }, true);
+  document.addEventListener("compositionend", function () { composing = false; }, true);
+
+  /* Put TEXT in place of the selection of EL as a paste does: one step of the
+     field's own undo. The browser does that for the field with the focus only. */
+  function insertText(el, text) {
+    inserting = true;
+    try {
+      keepingFocus(function () {
+        var at = selectionOf(el);
+        el.focus({ preventScroll: true });
+        select(el, at);             /* also ends the step of what was typed before */
+        if (document.activeElement !== el ||
+            !(text === "" ? at.start === at.end || document.execCommand("delete")
+                          : document.execCommand("insertText", false, text))) {
+          el.setRangeText(text, at.start, at.end, "end");
+        }
+        select(el, selectionOf(el));
+      });
+    } finally {
+      inserting = false;
+    }
+  }
+
+  /* What an agent asks of a text field: [id, "select", handle, anchor, caret] or
+     [id, "insert", handle, text]. Not in the middle of a composition, which it
+     would break off: it waits for the end of that, but not after UNTIL. */
+  function onQuestion(question, until) {
+    var node = byId("ui-" + question[2]);
+    var el = node && controlsOf(node).filter(textField)[0];
+    var insert = question[1] === "insert";
+    if (composing && Date.now() < until) {
+      window.setTimeout(function () { onQuestion(question, until); }, 30);
+      return;
+    }
+    if (!el || composing || (insert && (el.readOnly || el.disabled))) {
+      tellTexts([], question);
+      return;
+    }
+    if (insert) {
+      insertText(el, question[3]);
+    } else {
+      keepingFocus(function () {
+        select(el, { start: Math.min(question[3], question[4]), end: Math.max(question[3], question[4]),
+                     back: question[4] < question[3] });
+      });
+    }
+    tellTexts([el], question);
   }
 
   /* ---- modal surfaces ---- */
@@ -509,9 +720,11 @@
 
   /* The document changed: put back what a swap took away. */
   function settle(place) {
+    putSelections();
     showModals(place);
     putOffsets();
     arrangeStrips();
+    tellTexts(textFields());
   }
 
   /* Escape is answered with the keys; these are for the other ways a browser
@@ -1426,6 +1639,7 @@
   function arrange() {
     all("[data-ui-mixed]").forEach(function (input) { input.indeterminate = true; });
     all("[data-split][data-position]").forEach(applySplit);
+    arrangeShortcuts();
     arrangeSpace();
     arrangeLists();
     showList();
@@ -1506,7 +1720,11 @@
     if (message && message.type === "focus") {
       e.preventDefault();
       focusNode(message.data);
+    } else if (message && message.type === "text") {
+      e.preventDefault();
+      onQuestion(JSON.parse(message.data), Date.now() + 2000);
     } else {
+      keepSelections();
       placeBefore = focusPlace();
       keepOffsets();
     }

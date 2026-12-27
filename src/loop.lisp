@@ -73,7 +73,7 @@
   t)
 
 (defmethod ui:backend-capabilities ((backend webview-backend))
-  (append (list :raw-html t :tooltip t :context-menu t :popover t :drag-and-drop t)
+  (append (list :raw-html t :tooltip t :context-menu t :popover t :drag-and-drop t :text-selection t)
           (when (mode-capture-p (webview-backend-mode backend))
             (list :capture t))))
 

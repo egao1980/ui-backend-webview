@@ -88,17 +88,29 @@ are one contract in two files."
   (let* ((backend *backend*)
          (lock (backend-lock backend))
          (deadline (+ (get-internal-real-time) (* +first-paint-seconds+ internal-time-units-per-second))))
-    (multiple-value-bind (commit snapshot)
+    (multiple-value-bind (commit snapshot page)
         (bt:with-lock-held (lock)
           (loop while (and (zerop (backend-commit-number backend))
                            (< (get-internal-real-time) deadline))
                 do (bt:condition-wait (backend-published backend) lock :timeout 0.1))
-          (values (backend-commit-number backend) (backend-snapshot backend)))
+          (values (backend-commit-number backend) (backend-snapshot backend) (incf (backend-page-count backend))))
       (list (tag "div" (list :hx-ext "sse"
-                             :sse-connect (canvas:canvas-url 'ui-frames :commit commit)
-                             :sse-swap "commit,focus"
-                             :hx-swap "none"))
+                             :sse-connect (canvas:canvas-url 'ui-frames :commit commit :page page)
+                             :sse-swap "commit,focus,text"
+                             :hx-swap "none"
+                             "data-ui-text" (canvas:canvas-url 'ui-text)
+                             "data-ui-page" (princ-to-string page)))
             (application-root (or snapshot (application-element '())) commit (backend-event-path backend))))))
+
+(defun next-serial (backend)
+  (bt:with-lock-held ((backend-lock backend)) (incf (backend-serial backend))))
+
+(defun enqueue-report (backend function)
+  "Server thread: FUNCTION, with the number of this request, on the UI thread."
+  (let ((run (backend-run backend))
+        (serial (next-serial backend)))
+    (when (and run (ui:ui-run-live-p run))
+      (ui:ui-run-enqueue-call run (lambda () (funcall function serial))))))
 
 (defun ui-event (&key (handle nil handle-p) (event nil event-p) (commit nil commit-p)
                    (value nil value-p) (index nil index-p) (width nil width-p) (height nil height-p)
@@ -116,18 +128,41 @@ one the static script never sends), queues it for the UI thread and answers
                                                   ("child" ,child ,child-p))
                       when given collect (cons name value))))
     (multiple-value-bind (handle kind arguments) (decode-event handle event commit fields)
-      (let ((run (backend-run backend)))
-        (when (and run (ui:ui-run-live-p run))
-          (ui:ui-run-enqueue-call run (lambda () (deliver-event backend handle kind arguments (page-number commit)))))))
+      (enqueue-report backend
+                      (lambda (serial)
+                        (deliver-event backend handle kind arguments (page-number commit) serial))))
     nil))
 
-(defun ui-frames (stream &key commit)
+(defun ui-text (&key page commit fields (answer nil answer-p) (action nil action-p))
+  "What the page numbered PAGE tells of its text FIELDS (text.lisp): the static
+script's word about the page, no event of a user. With ANSWER, the number of a
+question, it is what became of it, no field when the page did not do ACTION. A 400
+for a request the static script never sends, a 204 otherwise."
+  (let* ((backend *backend*)
+         (page (decimal-field page "page"))
+         (commit (decimal-field commit "commit"))
+         (fields (text-fields fields))
+         (id (and answer-p (decimal-field answer "answer"))))
+    (unless (and (eq answer-p action-p)
+                 (or (not action-p) (member action '("insert" "select") :test #'equal)))
+      (bad-request "action is not insert or select"))
+    (if answer-p
+        (let ((answer (make-answer commit (next-serial backend) fields)))
+          (unless (take-answer backend id answer)
+            (enqueue-report backend
+                            (lambda (serial)
+                              (declare (ignore serial))
+                              (hear-late-answer backend page action answer)))))
+        (enqueue-report backend (lambda (serial) (hear-texts backend page commit serial fields))))
+    nil))
+
+(defun ui-frames (stream &key commit page)
   "The commit stream of one page: sends what the page's mailbox gets until the
 backend stops or the page goes away."
   (let ((backend (transport-backend (rpc:rpc-stream-transport stream))))
     (when backend
       (let* ((last-id (getf (htmx:htmx-message-metadata htmx:*htmx-request*) :last-event-id))
-             (box (open-mailbox backend (if last-id (page-number last-id) (page-number commit)))))
+             (box (open-mailbox backend (if last-id (page-number last-id) (page-number commit)) (page-number page))))
         (unwind-protect
              (handler-case
                  (loop
@@ -168,6 +203,7 @@ The pages of this run are closed; start the run again."))
                      :page-title "ui" :page-scripts (list (list t +script+))))
          (handlers (htmx:make-htmx-handlers 'ui-document
                                             '(ui-event :mode :notify :methods (:post))
+                                            '(ui-text :mode :notify :methods (:post))
                                             '(ui-frames :mode :call-stream)))
          (application (htmx:htmx-app transport handlers))
          (resolver (htmx-canvas:make-htmx-resolver transport handlers))

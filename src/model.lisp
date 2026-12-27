@@ -10,6 +10,15 @@
 ;;; attached to handle 0 is the element the published snapshot holds for it.
 ;;; An entry that was never published has no cached element.
 
+(defstruct (shown (:constructor make-shown (text anchor caret page serial)))
+  "What a text field shows on the page numbered PAGE: its text, a secret's too, and
+the places of its selection in Lisp characters."
+  text anchor caret page serial)
+
+(defmethod print-object ((shown shown) stream)
+  ;; no text: it can be a secret's
+  (print-unreadable-object (shown stream :type t :identity t)))
+
 (defstruct (entry (:constructor make-entry (handle node props)))
   (handle 0 :type integer :read-only t)
   node                                  ; the tree's node, as the last op gave it
@@ -19,6 +28,10 @@
   (secret-p t)                          ; true until ASK-SECRECY asked the run
   (marked-at 0 :type integer)           ; the commit that shows the :READ-ONLY mark
   (editable-in nil :type (or null integer)) ; the last commit of the run before it
+  ;; a text field, as a page told it last (text.lisp)
+  (shown nil)
+  (value-from 0 :type integer)          ; the commit that shows the program's last value
+  (inserted-at 0 :type integer)         ; the serial number of an agent's last insert
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)
@@ -187,6 +200,8 @@ mark on a container, or a move, concerns everything below."
         ;; the run is at the commit whose ops these are
         (setf (entry-marked-at entry) (1+ (backend-commit-number backend))
               (entry-editable-in entry) (1- (ui:ui-run-commit (backend-run backend)))))
+      (when (and (eq prop :value) (text-entry-p entry))
+        (note-value backend entry value))
       (setf (entry-node entry) node
             (entry-prop entry prop) value)
       (when (and (eq prop :value) (typep node 'ui:combobox))

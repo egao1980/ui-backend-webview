@@ -1,16 +1,17 @@
 (defsystem "ui-backend-webview"
-  :version "0.7.0"
+  :version "0.8.0"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; The core: transport, :browser mode, every backend generic function. No
   ;; native library. The window modes are "ui-backend-webview/window".
-  :depends-on ((:version "ui-protocol" "0.23.0")
+  :depends-on ((:version "ui-protocol" "0.25.0")
                (:version "canvas-protocol" "0.18.0")
                (:version "html-protocol" "0.7.1")
                (:version "rpc-protocol" "0.4.0")
                (:version "rpc-backend-htmx" "0.12.0")
                "rpc-backend-htmx/canvas"
+               (:version "sse-protocol" "0.2.0")
                (:version "http-server-protocol" "0.9.0")
                ;; 0.6.4: SERVER-PORT is the bound port after (serve :port 0)
                (:version "http-server-backend-hunchentoot" "0.6.4")
@@ -32,6 +33,7 @@
                              (:file "render")
                              (:file "vocabulary")
                              (:file "frames")
+                             (:file "text")
                              (:file "server")
                              (:file "modes")
                              (:file "loop"))))
@@ -86,6 +88,8 @@
                (:file "vocabulary")
                (:file "refusals")
                (:file "vocabulary-browser")
+               (:file "text-selection")
+               (:file "chords")
                (:file "window"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
