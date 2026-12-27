@@ -50,7 +50,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 - **Read-only fields** (0.4.0). `:read-only t` on an input: a person can focus and copy, not change.
   - Text, number, date and textarea get `readonly`. A checkbox and a select have no such attribute in HTML: they get `aria-readonly`, the script holds the checkbox, and the other options of the select cannot be picked.
   - The program changes the field as before, and every page shows it.
-  - A `change` a page sends all the same is dropped. One case is kept: the page did not have the mark yet when the person typed. A form gives the program's own value for such a field.
+  - A `change` a page sends all the same is dropped. One case is kept: the page did not have the mark yet when the person typed. A form gives the program's own value for such a field, a secret one too, and an empty one where the program gives none (0.4.1). So text typed before the mark and never reported is lost.
 - **Secrets.** `:a11y (:secret t)` marks a node and everything below it (0.2.0).
   - The page shows `********` for every text of such a node: labels, titles, cells, pairs, code. The choice of a checkbox, a select or tabs is left out.
   - A field keeps what a person needs to fill it in: caption, placeholder, error, options. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script).

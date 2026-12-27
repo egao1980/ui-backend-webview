@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
