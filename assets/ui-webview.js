@@ -248,54 +248,9 @@
 
   /* ---- keys: Enter in an input, senders that are not buttons, shortcuts ---- */
 
-  var IGNORED = {
-    "Shift": true, "Control": true, "Alt": true, "Meta": true, "AltGraph": true,
-    "CapsLock": true, "Dead": true, "Unidentified": true, "Process": true
-  };
-
-  /* One character: a base and its combining marks. A named key has several bases. */
-  var ONE_CHARACTER = /^\P{M}\p{M}*$/u;
-
-  /* The chord of canvas-keys.js, which keeps it to itself: [Ctrl+][Alt+][Shift+]
-     [Meta+]KEY. The tests run it against canvas-protocol's key-chords.json. */
-  function chord(e) {
-    var k = e.key;
-    if (typeof k !== "string" || k.length === 0 || IGNORED[k] === true) {
-      return null;
-    }
-    k = k.normalize("NFC");
-    var single = ONE_CHARACTER.test(k);
-    var letter = single && k.toLowerCase() !== k.toUpperCase();
-    var shiftImplied = single && !letter && k !== " ";
-    if (k === " ") {
-      k = "Space";
-    } else if (k === "+") {
-      k = "Plus";
-    } else if (letter) {
-      k = k.toLowerCase().normalize("NFC");
-    }
-    return (e.ctrlKey ? "Ctrl+" : "") +
-      (e.altKey ? "Alt+" : "") +
-      (e.shiftKey && !shiftImplied ? "Shift+" : "") +
-      (e.metaKey ? "Meta+" : "") + k;
-  }
-
-  var APPLE = /^(mac|iphone|ipad|ipod)/i.test(
-    (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "");
-
-  /* The chord to press for C: Mod is Meta (Command) on an Apple platform and
-     Ctrl elsewhere. */
-  function resolve(c) {
-    if (c.indexOf("Mod+") !== 0) {
-      return c;
-    }
-    var words = c.split("+");
-    words[0] = APPLE ? "Meta" : "Ctrl";
-    var key = words.pop();
-    return ["Ctrl", "Alt", "Shift", "Meta"].filter(function (m) {
-      return words.indexOf(m) >= 0;
-    }).concat(key).join("+");
-  }
+  /* A chord and what Mod stands for are canvasKeys', of canvas-keys.js, which the
+     page loads first. */
+  var APPLE = canvasKeys.resolve("Mod+a") === "Meta+a";
 
   /* The document says what Mod is where the platform is not Apple's. */
   function arrangeShortcuts() {
@@ -303,7 +258,7 @@
       return;
     }
     all("[data-ui-shortcut^='Mod+']").forEach(function (item) {
-      var c = resolve(item.getAttribute("data-ui-shortcut"));
+      var c = canvasKeys.resolve(item.getAttribute("data-ui-shortcut"));
       var shown = item.querySelector("kbd");
       item.setAttribute("aria-keyshortcuts", c.replace(/^Ctrl[+]/, "Control+"));
       if (shown) {
@@ -316,7 +271,7 @@
   function bound(c) {
     var items = (topModal() || document).querySelectorAll("[data-ui-shortcut]");
     for (var i = 0; i < items.length; i++) {
-      if (resolve(items[i].getAttribute("data-ui-shortcut")) === c && !items[i].disabled) {
+      if (canvasKeys.resolve(items[i].getAttribute("data-ui-shortcut")) === c && !items[i].disabled) {
         return items[i];
       }
     }
@@ -374,7 +329,7 @@
         return;
       }
     }
-    var c = chord(e);
+    var c = canvasKeys.chord(e);
     if (c === null || (plain && !/^F[0-9]+$/.test(e.key))) {
       return;
     }
