@@ -311,8 +311,9 @@ and true unless there is nothing to drag, no such child, or a rule against it."
                    (not (and at (eq (entry-above backend at) entry) (usable-p backend at)))))
            (values nil nil))
           ((own-drop-rules-p (backend-run backend))
-           (ui:ui-backend-warn (backend-run backend) :drop
-                               :message "A drop in the page is refused: the program's rules about drops cannot be asked.")
+           (unless (shiftf (backend-drops-refused backend) t)
+             (ui:ui-backend-warn (backend-run backend) :drop
+                                 :message "Drops in the page are refused: the program's rules about them cannot be asked."))
            (values nil nil))
           (t (values (list payload position (and at (entry-key backend at))) t)))))
 

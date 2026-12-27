@@ -190,8 +190,10 @@ warned of."
      (lambda (run page warned)
        (refused (run page)
          ("the drop a rule is against"
-          (fire-drop page run (demo-path "mail" "archive") (demo-handle run "files" "a"))))
-       (ok (wait-until (lambda () (equal '(:drop) (funcall warned)))) "and the program is told why")))))
+          (fire-drop page run (demo-path "mail" "archive") (demo-handle run "files" "a")))
+         ("and one more"
+          (fire-drop page run (demo-path "mail" "archive") (demo-handle run "files" "b"))))
+       (ok (wait-until (lambda () (equal '(:drop) (funcall warned)))) "and the program is told why, once")))))
 
 ;;; ---- malformed requests ----
 
