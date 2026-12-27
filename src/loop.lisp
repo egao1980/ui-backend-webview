@@ -20,7 +20,7 @@
       (reset-entries backend)
       (bt:with-lock-held ((backend-lock backend))
         (setf (backend-commit-number backend) 0
-              (backend-snapshot backend) nil))
+              (backend-snapshot backend) nil (backend-session-ended-p backend) nil))
       (unwind-protect
            (progn
              (start-timers backend)

@@ -51,6 +51,24 @@ violations in window.__violations. The browser is closed whatever happens."
             (ok (js-eventually browser "Count: 0" "document.getElementById('ui-~D').textContent" count))
             (ok (eql (js browser "window.__violations.length") 0) "no CSP violation"))))))
 
+(deftest browser-open-url-once-test
+  (if (not (browser-tests-p))
+      (skip +browser-skip+)
+      ;; :OPEN T: a second use of the open URL would end the session (#1), so the
+      ;; browser must ask for it once, a reload included
+      (call-with-url-opener
+       (constantly t)
+       (lambda ()
+         (with-gallery-run (run backend :counter :backend (wv:make-webview-backend :mode :browser :open t))
+           (with-browser-page (browser backend)
+             (let ((inc (handle-of run '("main" "inc")))
+                   (count (handle-of run '("main" "count"))))
+               (stack-browser:click browser :selector (format nil "#ui-~D" inc))
+               (ok (js-eventually browser "Count: 1" "document.getElementById('ui-~D').textContent" count))
+               (js browser "location.reload(); true")
+               (ok (js-eventually browser "Count: 1" "(document.getElementById('ui-~D') || {}).textContent" count)
+                   "the page is there after a reload"))))))))
+
 (deftest browser-typing-test
   (if (not (browser-tests-p))
       (skip +browser-skip+)

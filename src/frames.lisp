@@ -36,7 +36,7 @@ A stream that comes after the server was stopped is closed at once."
     (bt:with-lock-held ((backend-lock backend))
       (let ((commit (backend-commit-number backend))
             (snapshot (backend-snapshot backend)))
-        (cond ((null (backend-server backend))
+        (cond ((or (null (backend-server backend)) (backend-session-ended-p backend))
                (setf (mailbox-closed box) t))
               (t
                (when (and snapshot (plusp commit) (not (eql seen commit)))
