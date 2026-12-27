@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.8.0"
+  :version "0.8.1"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -43,7 +43,7 @@
 (defsystem "ui-backend-webview/window"
   :description "ui-backend-webview window modes: :in-process and :helper on cl-stack-webview"
   :depends-on ("ui-backend-webview"
-               (:version "cl-stack-webview" "0.12.0.1")
+               (:version "cl-stack-webview" "0.12.0.3")
                (:version "image-protocol" "0.4.0")
                (:version "image-backend-lisp" "0.1.0")
                (:version "cl-stack-pathlib" "0.25.2"))
@@ -104,7 +104,8 @@
                (:file "text-selection")
                (:file "chords")
                (:file "constrained")
-               (:file "window"))
+               (:file "window")
+               (:file "window-thread"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

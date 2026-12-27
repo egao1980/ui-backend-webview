@@ -259,6 +259,10 @@ and kill it when it does not go. Idempotent."
       (values :runtime-missing condition))
     (cl-stack-webview:webview-library-missing (condition)
       (values :library-missing condition))
+    (cl-stack-webview:webview-wrong-thread (condition)
+      ;; not a thread of the backend's own instead: the program runs on the thread
+      ;; that called RUN-UI, with the bindings it has there
+      (values :wrong-thread condition))
     (cl-stack-webview:webview-error (condition)
       (values :window-failed condition))))
 
