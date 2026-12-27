@@ -47,6 +47,10 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 - **The gate.** `(webview-open-url backend)` carries a one-time token. It answers once, sets a cookie and redirects to the document. Without the cookie everything is a 403. Treat the open URL as a secret.
 - **The open URL in the process list** (0.3.0). With `:open t` in `:browser` mode the system's opener gets the URL as its argument, where every user of the machine can read it. So there it is good for 120 seconds, and its second use, by anybody without the cookie, ends the session: open pages are closed, everything is a 403, and a warning says so. Start the run again then. Somebody faster than your browser has the page until your browser arrives. With `:open nil` or a function the URL is yours to hand on: no time limit, and a second use is refused without ending the session.
 - **Echo.** What a user types is not swapped back into the control. An agent's `:change`, `:toggle` or `:select` (`ui-act`) shows in the page as a commit of its own.
+- **Read-only fields** (0.4.0). `:read-only t` on an input: a person can focus and copy, not change.
+  - Text, number, date and textarea get `readonly`. A checkbox and a select have no such attribute in HTML: they get `aria-readonly`, the script holds the checkbox, and the other options of the select cannot be picked.
+  - The program changes the field as before, and every page shows it.
+  - A `change` a page sends all the same is dropped. One case is kept: the page did not have the mark yet when the person typed. A form gives the program's own value for such a field.
 - **Secrets.** `:a11y (:secret t)` marks a node and everything below it (0.2.0).
   - The page shows `********` for every text of such a node: labels, titles, cells, pairs, code. The choice of a checkbox, a select or tabs is left out.
   - A field keeps what a person needs to fill it in: caption, placeholder, error, options. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script).

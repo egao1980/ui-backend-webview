@@ -17,6 +17,7 @@
   (parent nil :type (or null integer))
   (children '() :type list)             ; handles, in order
   (secret-p t)                          ; true until ASK-SECRECY asked the run
+  (marked-at 0 :type integer)           ; the commit that shows the :READ-ONLY mark
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)
@@ -118,6 +119,8 @@ mark on a container, or a move, concerns everything below."
 (defmethod ui:backend-set ((backend webview-backend) handle prop value node)
   (let ((entry (find-entry backend handle)))
     (when entry
+      (when (and (eq prop :read-only) value (not (entry-prop entry :read-only)))
+        (setf (entry-marked-at entry) (1+ (backend-commit-number backend))))
       (setf (entry-node entry) node
             (entry-prop entry prop) value)
       (mark backend handle))))
