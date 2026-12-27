@@ -1,7 +1,7 @@
 /* ui-webview.js -- the one static script of ui-backend-webview. MIT licence.
  *
  * Served from 'self' by the canvas asset route; evaluates nothing and writes no
- * markup: htmx does every swap. It does four things.
+ * markup: htmx does every swap. It does five things.
  *
  * 1. Reports what the user does. A node is an element with id "ui-<handle>";
  *    its data-ui-events lists the event kinds it reports now. A report is a
@@ -22,6 +22,12 @@
  * 3. Moves the keyboard focus on a "focus" event of the commit stream.
  * 4. Draws marks for what is typed into a textarea[data-ui-secret]: HTML has no
  *    password type for it, and the page's CSP allows no style attribute.
+ * 5. Shows a dialog[data-ui-modal] over the page, with showModal: what lies
+ *    behind it is inert. The number is its rank; the highest is on top, of
+ *    equal ones the last in the document. Escape reports the event kind in
+ *    data-ui-dismiss, and it is the program that takes the node away. The
+ *    focus goes into a surface that opens and back when it goes, and a swap
+ *    does not lose it.
  */
 (function () {
   "use strict";
@@ -215,8 +221,9 @@
       (e.metaKey ? "Meta+" : "") + k;
   }
 
+  /* A modal surface stops the shortcuts of what lies behind it. */
   function bound(c) {
-    var items = document.querySelectorAll("[data-ui-shortcut]");
+    var items = (topModal() || document).querySelectorAll("[data-ui-shortcut]");
     for (var i = 0; i < items.length; i++) {
       if (items[i].getAttribute("data-ui-shortcut") === c && !items[i].disabled) {
         return items[i];
@@ -231,6 +238,11 @@
     }
     var target = element(e.target);
     var plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (plain && !e.shiftKey && e.key === "Escape" && topModal()) {
+      e.preventDefault();
+      dismiss(topModal());
+      return;
+    }
     if (plain && target && (e.key === "Enter" || e.key === " ")) {
       if (e.key === "Enter" && target.tagName === "INPUT" && target.type !== "checkbox" &&
           !target.hasAttribute("data-ui-paths")) {
@@ -300,23 +312,172 @@
   secrets.replaceSync("textarea[data-ui-secret] { -webkit-text-security: disc; }");
   document.adoptedStyleSheets = document.adoptedStyleSheets.concat(secrets);
 
+  /* ---- the focus: a place in the page that outlives a swap ---- */
+
+  var CONTROLS = "input, select, textarea, button, summary, a[href], [tabindex]";
+
+  function controlsOf(node) {
+    var found = node.matches(CONTROLS) ? [node] : [];
+    return found.concat(Array.prototype.slice.call(node.querySelectorAll(CONTROLS)));
+  }
+
+  /* Where the focus is: the node, which of its controls, and the selection. */
+  function focusPlace() {
+    var el = document.activeElement;
+    var node = el && el !== document.body ? nodeOf(el) : null;
+    if (!node) {
+      return null;
+    }
+    var place = { id: node.id, index: controlsOf(node).indexOf(el), start: null, end: null };
+    try {
+      place.start = el.selectionStart;
+      place.end = el.selectionEnd;
+    } catch (ignored) { /* a control without a selection */ }
+    return place;
+  }
+
+  function focusAt(place) {
+    var node = place && document.getElementById(place.id);
+    if (!node) {
+      return;
+    }
+    var control = controlsOf(node)[place.index] || controlsOf(node)[0] || node;
+    control.focus();
+    if (typeof place.start === "number" && document.activeElement === control) {
+      try {
+        control.setSelectionRange(place.start, place.end);
+      } catch (ignored) { /* as above */ }
+    }
+  }
+
+  /* ---- modal surfaces ---- */
+
+  /* The surfaces shown, the top one last: { id, element, back }. BACK is the
+     place the focus had before the surface took it. */
+  var shown = [];
+
+  function topModal() {
+    return shown.length > 0 ? shown[shown.length - 1].element : null;
+  }
+
+  function dismiss(modal) {
+    report(modal, modal.getAttribute("data-ui-dismiss"));
+  }
+
+  function wantedModals() {
+    var found = Array.prototype.slice.call(document.querySelectorAll("dialog[data-ui-modal]"));
+    return found.filter(function (el) {
+      return !el.closest("[hidden]");
+    }).sort(function (a, b) {
+      return Number(a.getAttribute("data-ui-modal")) - Number(b.getAttribute("data-ui-modal"));
+    });
+  }
+
+  /* Show the surfaces the document has now. PLACE is where the focus was
+     before the document changed. */
+  function showModals(place) {
+    var wanted = wantedModals();
+    var ids = wanted.map(function (el) { return el.id; });
+    var back = place;
+    var kept = {};
+    var order = [];
+    var gone = null;
+    /* one that went hands its place to the one above it, or gives it back */
+    shown.forEach(function (entry) {
+      if (ids.indexOf(entry.id) < 0) {
+        gone = gone || entry.back;
+      } else {
+        entry.back = gone || entry.back;
+        gone = null;
+        kept[entry.id] = entry;
+        order.push(entry);
+      }
+    });
+    back = gone || back;
+    /* those that stay as they are, from the bottom; the top layer has no order
+       but that of opening, so all above are opened again */
+    var same = 0;
+    while (same < order.length && order[same].element === wanted[same] && wanted[same].open) {
+      same++;
+    }
+    order.slice(same).reverse().forEach(function (entry) {
+      if (entry.element.open) {
+        entry.element.close();
+      }
+    });
+    shown = wanted.map(function (el) {
+      return { id: el.id, element: el, back: kept[el.id] ? kept[el.id].back : null };
+    });
+    shown.forEach(function (entry, i) {
+      var above = shown[i + 1];
+      if (!kept[entry.id]) {
+        if (above && kept[above.id]) {
+          entry.back = above.back;
+          above.back = null;
+        } else if (!above) {
+          entry.back = back;
+        }
+      }
+      if (i >= same) {
+        entry.element.showModal();
+      }
+    });
+    var top = topModal();
+    if (top && !kept[top.id]) {
+      return;                       /* showModal put the focus into the new one */
+    }
+    var focused = document.activeElement;
+    if (gone || same < shown.length || !focused || focused === document.body) {
+      focusAt(back);
+    }
+  }
+
+  /* Escape is answered with the keys; these are for the other ways a browser
+     has to close a dialog (the back gesture of a phone). */
+  document.addEventListener("cancel", function (e) {
+    var el = element(e.target);
+    if (el && el.matches("dialog[data-ui-modal]")) {
+      e.preventDefault();
+      dismiss(el);
+    }
+  }, true);
+
+  document.addEventListener("close", function (e) {
+    var el = element(e.target);
+    if (el && el.isConnected && !el.open && el === topModal()) {
+      dismiss(el);
+      showModals(focusPlace());
+    }
+  }, true);
+
   /* ---- the commit stream ---- */
 
+  /* The program's request for the focus. A node behind a surface gets it when
+     the surfaces over it have gone. */
   function focusNode(id) {
     var node = document.getElementById(id);
     if (!node) {
       return;
     }
-    var selector = "input, select, textarea, button";
-    var control = node.matches(selector) ? node : node.querySelector(selector);
-    (control || node).focus();
+    var place = { id: id, index: 0 };
+    for (var i = shown.length - 1; i >= 0 && !shown[i].element.contains(node); i--) {
+      if (i === 0 || shown[i - 1].element.contains(node)) {
+        shown[i].back = place;
+        return;
+      }
+    }
+    focusAt(place);
   }
+
+  var placeBefore = null;
 
   document.addEventListener("htmx:sseBeforeMessage", function (e) {
     var message = e.detail;
     if (message && message.type === "focus") {
       e.preventDefault();
       focusNode(message.data);
+    } else {
+      placeBefore = focusPlace();
     }
   });
 
@@ -325,6 +486,13 @@
     var root = app();
     if (root && message && message.type === "commit" && message.lastEventId) {
       root.setAttribute("data-ui-commit", message.lastEventId);
+      showModals(placeBefore);
     }
   });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { showModals(null); });
+  } else {
+    showModals(null);
+  }
 })();

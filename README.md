@@ -56,6 +56,11 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - A field keeps what a person needs to fill it in: caption, placeholder, error, options. A one-line field has `type="password"`; a textarea draws marks for what is typed (`-webkit-text-security`, set by the static script).
   - What is typed goes from the page to the program and never back. So a frame that draws a secret field again shows it empty, and a secret checkbox unchecked.
   - `ui-capture` is refused with the reason `:secret` while a secret node is mounted: the picture is of the whole window, with captions and one mark for each letter.
+- **Modal surfaces** (0.5.0). An alert, a file chooser and a dialog (not one with `:modal nil`) are `<dialog>` elements that the static script shows with `showModal`.
+  - The surface is in view when it mounts and has the focus. What lies behind it cannot be clicked or focused, and its menu shortcuts do not fire. When the surface goes, the focus is back where it was.
+  - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.
+  - Several at once: an alert is over a file chooser, that is over a dialog; of equal ones the last in the tree is on top.
+  - An alert shows the program's buttons and no other. With none it shows `OK`, which reports `:on-close`. With no title it shows its kind.
 - **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. A drop cannot come from a page: `(webview-inject run key-path :drop paths)` reports one, as it reports any event a test wants to fake.
 
 ## Tests

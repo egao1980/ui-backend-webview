@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.4.1"
+  :version "0.5.0"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -56,7 +56,7 @@
                "ui-protocol/gallery"
                (:version "canvas-protocol" "0.8.1")
                (:version "http-protocol" "0.10.1")
-               (:version "http-backend-async" "0.7.8")
+               (:version "http-backend-async" "0.10.1")
                (:version "event-backend-libuv" "0.2.14")
                (:version "sse-protocol" "0.2.0")
                (:version "html-protocol" "0.7.1")
@@ -82,6 +82,7 @@
                (:file "conditions")
                (:file "browser")
                (:file "read-only")
+               (:file "surfaces")
                (:file "window"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
