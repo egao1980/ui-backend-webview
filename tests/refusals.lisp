@@ -186,14 +186,34 @@ warned of."
        (ok (has (path-element page run (demo-path "files" "b")) "aria-selected" "false")))))
   (testing "rules about what may be dropped where"
     (call-with-ruled-run
-     '((logic-protocol:rule (:refused ?e 45 :locked) :- (:event ?e ?v ?h :drop ?c) (:drop ?e ?s ?p)))
+     ;; nothing onto the folder that is dragged itself, and no file named a
+     '((logic-protocol:rule (:refused ?e 45 :locked) :-
+                            (:event ?e ?v ?h :drop ?c) (:drop ?e ?s ?p) (:busy ?s)))
      (lambda (run page warned)
-       (refused (run page)
-         ("the drop a rule is against"
-          (fire-drop page run (demo-path "mail" "archive") (demo-handle run "files" "a")))
-         ("and one more"
-          (fire-drop page run (demo-path "mail" "archive") (demo-handle run "files" "b"))))
-       (ok (wait-until (lambda () (equal '(:drop) (funcall warned)))) "and the program is told why, once")))))
+       (let ((archive (demo-path "mail" "archive"))
+             (a (demo-handle run "files" "a")))
+         (ok (eql 204 (fire-drop page run archive a)))
+         (ok (message-arrives run '(:dropped (:file "a") :on nil)) "a drop no rule is against")
+         (put-model run :held '("b"))
+         (sync-page page run)
+         (refused (run page)
+           ("a drop a rule is against" (fire-drop page run archive (demo-handle run "files" "b"))))
+         (ok (eql 204 (fire-drop page run archive a)))
+         (ok (message-arrives run '(:dropped (:file "a") :on nil)) "the rule looks at the source")
+         (testing "a source that is gone"
+           (put-model run :gone '("a"))
+           (let ((log (model-value run :log)))
+             (ok (eql 204 (fire-drop page run archive a)) "the page does not know it yet")
+             (post-event page (demo-handle run "here") "click")
+             (ok (message-arrives run '(:here)))
+             (ok (equal log (rest (model-value run :log))) "the program gets no drop"))
+           (sync-page page run)
+           (refused (run page) ("the page knows" (fire-drop page run archive a))))
+         (testing "a node no page was sent"
+           (refused (run page)
+             ("a handle never given" (fire-drop page run archive 9999))
+             ("the application" (fire-drop page run archive 0))))
+         (ok (null (funcall warned)) "nothing to warn of"))))))
 
 ;;; ---- malformed requests ----
 

@@ -82,11 +82,11 @@ Every node is shown; `:tooltip`, `:context-menu`, `:popover` and `:drag-and-drop
 - **Shortcuts.** A menu item with a shortcut has `aria-keyshortcuts` (#11).
 - **Rows on request.** What is scrolled into view and not mounted is asked for with `:on-range`: the rows in view with a page before and a page after, at most 1000.
 - **The page is not believed.** A `pick`, `open`, `range`, `drop` or `change` that names a node or row that is not there, that is disabled or read-only, or that the selection mode does not allow is refused, and the run goes on. A gesture that the program's rules refuse is taken back in the page.
-- `assets/ui-webview.css` holds the looks that canvas-protocol's theme does not have yet ([canvas-protocol#77](https://github.com/egao1980/canvas-protocol/issues/77)).
+- **Drops and the program's own rules (0.7.0).** A rule about `(:drop ID SOURCE POSITION)` judges a drop in the page: `SOURCE` is the node that was dragged. A node that is gone, or that no page was sent, is no source, and the drop is refused in any program. A node cannot be dropped on itself.
+- **The look** is canvas-protocol's `canvas.css` (0.18.0). Before 0.7.0 this library had a sheet of its own. A list fills its container; a text field keeps its width.
 
 **Limits**
 
-- **Drops and the program's own rules.** `ui-dispatch` cannot say which node was dropped ([ui-protocol#108](https://github.com/egao1980/ui-protocol/issues/108)). So a program that has a rule about `(:drop ...)` gets no drop from the page: all are refused, with one warning for a run. Without such a rule drops work, and a node cannot be dropped on itself. Drops by an agent are judged as always.
 - **Busy refuses nothing.** `:busy t` is shown (`aria-busy`) and the node still works, as the contract says. A program that wants it refused gives a rule.
 - **Drag and drop has no keys.** Give the program a command that does the same.
 - Under a secret node the rows of a combobox, a list, a tree and a table are marks.
