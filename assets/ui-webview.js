@@ -27,7 +27,9 @@
  *    equal ones the last in the document. Escape reports the event kind in
  *    data-ui-dismiss, and it is the program that takes the node away. The
  *    focus goes into a surface that opens and back when it goes, and a swap
- *    does not lose it.
+ *    does not lose it. An alert whose data-ui-asked is another asks something
+ *    else: it begins at its first button, and what was pressed before it was
+ *    on the screen, or is held down, does not answer it.
  * 6. Shows a [data-ui-float] (a popover, a dialog that is not modal) with the
  *    Popover API, at the element data-ui-anchor names or in the middle. Escape
  *    reports data-ui-dismiss, and so does a press outside with data-ui-outside.
@@ -170,6 +172,9 @@
       return;
     }
     var sender = target.closest("[data-ui-send]");
+    if (sender && unread(sender.closest(ALERT), e)) {
+      return;
+    }
     if (sender) {
       sendFrom(sender);
       leaveMenu(sender);
@@ -304,6 +309,10 @@
     }
     var target = element(e.target);
     var plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (plain && unread(topModal(), e)) {
+      e.preventDefault();
+      return;
+    }
     if (plain && !e.shiftKey && e.key === "Escape" && letGo(e, target)) {
       e.preventDefault();
       return;
@@ -610,6 +619,50 @@
     });
   }
 
+  /* What the alerts ask: id -> { asked: its data-ui-asked, at: when it was on the
+     screen }. */
+  var ALERT = "[role='alertdialog'][data-ui-modal]";
+  var questions = {};
+
+  /* PLACE, or where the focus is to go back to, is the first button of an alert
+     that asks something else. */
+  function askAnew(place) {
+    var before = questions;
+    questions = {};
+    all(ALERT).forEach(function (el) {
+      var known = before[el.id];
+      var asked = el.getAttribute("data-ui-asked");
+      if (known && known.asked === asked) {
+        questions[el.id] = known;
+        return;
+      }
+      var question = { asked: asked, at: Infinity };
+      questions[el.id] = question;
+      var drawn = function () {
+        question.at = Math.min(question.at, performance.now());
+      };
+      /* a timer set in a frame runs after it is painted; a page that is not
+         shown has no frames */
+      window.requestAnimationFrame(function () { window.setTimeout(drawn, 0); });
+      window.setTimeout(drawn, 500);
+      if (known) {
+        shown.map(function (entry) { return entry.back; }).concat(place).forEach(function (at) {
+          if (at && at.id === el.id) {
+            at.index = 0;
+          }
+        });
+      }
+    });
+  }
+
+  /* True when the person did E before the question of the alert EL was on the
+     screen, or still holds down the key that answered the last one. */
+  function unread(el, e) {
+    var question = el && questions[el.id];
+    return Boolean(question && e.isTrusted &&
+                   (e.timeStamp < question.at || (e.repeat && (e.key === "Enter" || e.key === " "))));
+  }
+
   /* Show the surfaces the document has now. PLACE is where the focus was
      before the document changed. */
   function showModals(place) {
@@ -680,6 +733,7 @@
   /* The document changed: put back what a swap took away. */
   function settle(place) {
     putSelections();
+    askAnew(place);
     showModals(place);
     putOffsets();
     arrangeStrips();

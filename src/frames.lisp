@@ -129,7 +129,29 @@ no number."
                                     (when (eq entry (find-entry backend handle))
                                       (lay-out-again (entry-node entry) backend entry)))))))))
 
+(defun note-answer (backend entry message)
+  "UI thread: MESSAGE, an answer to the alert ENTRY, is queued. Until the program has handled it,
+that is until the commit of this batch, there is no other."
+  (when (and message (typep (entry-node entry) 'ui:alert))
+    (setf (entry-answered entry) t)
+    (pushnew (entry-handle entry) (backend-answered-alerts backend))))
+
+(defun ask-answered (backend)
+  "UI thread, at a commit: an alert that is still there after an answer asks anew."
+  (dolist (handle (shiftf (backend-answered-alerts backend) '()))
+    (let ((entry (find-entry backend handle)))
+      (when (and entry (entry-answered entry))
+        (ask-anew backend entry)))))
+
+(defun no-answer-p (entry kind commit)
+  "True when KIND answers the alert ENTRY and the page, which showed COMMIT, did not show this
+question, or it was answered already."
+  (and (typep (entry-node entry) 'ui:alert)
+       (kind-in-p kind "button" "close")
+       (or (entry-answered entry) (< commit (entry-asked entry)))))
+
 (defmethod ui:backend-commit ((backend webview-backend))
+  (ask-answered backend)
   (flush backend)
   (unless (backend-painted-p backend)
     (setf (backend-painted-p backend) t)
@@ -424,6 +446,7 @@ back in the page."
               (apply #'ui:ui-dispatch run handle
                      (if (and combobox (kind-in-p kind "pick")) :change (event-keyword kind))
                      payload))
+          (when (kind-in-p kind "button" "close") (note-answer backend entry message))
           (when (and (kind-in-p kind "pick") (null message) (null state)
                      (or (not combobox) (entry-prop entry :on-change) (owned-props node)))
             (if combobox
@@ -450,6 +473,7 @@ same field overtook: the text of the insert holds it."
           (let ((entry (find-entry backend handle)))
             (when (and entry
                        (usable-p backend entry)
+                       (not (no-answer-p entry kind commit))
                        (member kind (listed-kinds entry commit) :test #'string=)
                        (not (and (kind-in-p kind "change") (< serial (entry-inserted-at entry)))))
               (dispatch-page-event backend entry kind arguments commit)))))))
@@ -484,7 +508,11 @@ same field overtook: the text of the insert holds it."
                          (put prop (if payload (and value t) (not (entry-prop entry prop)))))))
             (:select (cond ((typep node 'ui:tabs) (put :active value))
                            ((typep node '(or ui:listbox ui:tree ui:table)) (put :selected value)))))))))
-  (call-next-method))
+  (let ((message (call-next-method))
+        (entry (find-entry backend handle)))
+    (when (and entry (member action '(:dismiss :close)))
+      (note-answer backend entry message))
+    message))
 
 (defmethod ui:backend-focus ((backend webview-backend) handle)
   ;; focus is not page state: an event of its own, no commit

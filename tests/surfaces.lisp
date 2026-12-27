@@ -112,9 +112,16 @@ the messages newest first."))
 
 ;;; ---- in a browser ----
 
+(defun see-page (browser)
+  "Wait until what the page holds now is painted: an alert takes no key from before that, and a
+test is quicker than a frame."
+  (js browser "window.__seen = false, requestAnimationFrame(function () { setTimeout(function () { window.__seen = true; }, 0); }), true")
+  (js-eventually browser t "window.__seen"))
+
 (defun press-key (browser key code &key (modifiers 0))
   "Press and release KEY, whose Windows virtual key code is CODE, as a person
 does. MODIFIERS: 1 Alt, 2 Control, 4 Meta, 8 Shift."
+  (see-page browser)
   (dolist (type '("rawKeyDown" "keyUp"))
     (stack-browser:cdp-call browser "Input.dispatchKeyEvent"
                             (list :type type :key key :windows-virtual-key-code code
