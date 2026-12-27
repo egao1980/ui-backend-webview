@@ -32,6 +32,7 @@
    (touched :initform '() :accessor backend-touched)
    (surface :initform nil :accessor backend-surface)
    (painted :initform nil :accessor backend-painted-p)
+   (told-dead-handlers :initform nil :accessor backend-told-dead-handlers-p)
    ;; under LOCK
    (lock :initform (bt:make-lock "ui-backend-webview") :reader backend-lock)
    (server :initform nil :accessor backend-server)

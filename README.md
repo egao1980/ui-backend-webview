@@ -90,7 +90,15 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - `backend-capabilities` has its answer as `:charts`: canvas-backend-svg 0.6.0 draws horizontal bars, value labels and value lines. A chart that needs an option the chart backend does not draw is a `ui-unsupported-node` with the restarts `use-placeholder` and `skip-node`. So is every chart when there is no chart backend.
   - `canvas:*chart-backend*` is read on the run's UI thread, where the pages are rendered. A program that binds it does so around `run-ui`.
   - A chart's texts are escaped, and it brings no script and no style. A secret chart is marks.
-  - **Before 0.9.0 no chart was drawn**: its place in the page was empty, and nothing said so. The tests now look at the pixels of each kind of chart and of the other elements, light and dark. One element is still an empty box: `drawing-view` ([#42](https://github.com/egao1980/ui-backend-webview/issues/42)).
+  - **Before 0.9.0 no chart was drawn**: its place in the page was empty, and nothing said so. The tests now look at the pixels of each kind of chart and of the other elements, light and dark.
+- **Drawings** (0.10.0). A `drawing-view` shows its canvas-protocol draw list. Before, it was an empty box and nothing said so. The drawing backend in use draws it. This library loads none: `(asdf:load-system "canvas-backend-svg")` registers one, 0.7.0 or later.
+  - Without one, `backend-supports-p` says no and a drawing is a `ui-unsupported-node` with the restarts `use-placeholder` and `skip-node`. `canvas:*drawing-backend*` is read on the run's UI thread, as the one for charts.
+  - A list that is not valid, or an operation that cannot be drawn, is a `ui-backend-error` with canvas-protocol's condition as its cause. `continue` leaves the picture as it was.
+  - A unit is a CSS pixel. In less room the drawing is cut, not made smaller. Without `:height` it reaches down to the end of what it draws, a stroke with its whole width.
+  - An image in a list is named by a string, an asset of canvas-protocol (`canvas:register-asset`). The page loads nothing from elsewhere. Texts are escaped, and a drawing brings no script and no style.
+  - A change sends the drawing alone; focus and scroll stay. The same `:draw-version` sends nothing. With canvas-backend-svg, 200 operations are 18 KB and on screen 16 ms after the change, 500 are 46 KB and 36 ms, 2000 are 184 KB and 137 ms (headless Chrome, Windows).
+  - Assistive technology gets one image with the `:a11y` label and description. A secret drawing is marks.
+  - **Not there yet:** `:on-pointer`, `:on-key` and `:pointer-rate` have no effect ([#47](https://github.com/egao1980/ui-backend-webview/issues/47)). The run warns once when a drawing has such a handler.
 - **Modal surfaces** (0.5.0). An alert, a file chooser and a dialog (not one with `:modal nil`) are `<dialog>` elements that the static script shows with `showModal`.
   - The surface is in view when it mounts and has the focus. What lies behind it cannot be clicked or focused, and its menu shortcuts do not fire. When the surface goes, the focus is back where it was.
   - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.
