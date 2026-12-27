@@ -213,7 +213,8 @@ plist, and true when JSON was an object."
 (defun deliver-event (backend handle kind arguments commit)
   "UI thread, between batches' ops: one event of a page that showed COMMIT. An
 event for a handle that is not mounted, or of a kind its node does not list now,
-is dropped."
+is dropped. The run is told when a change was made before the page had the read-only
+mark: it refuses every other one."
   (let ((run (backend-run backend)))
     (when (and run (ui:ui-run-live-p run))
       (if (zerop handle)
@@ -224,7 +225,10 @@ is dropped."
                        (member kind (listed-kinds entry commit) :test #'string=))
               (multiple-value-bind (payload ok) (event-payload backend entry kind arguments)
                 (when ok
-                  (apply #'ui:ui-dispatch run handle (event-keyword kind) payload)))))))))
+                  (let ((ui:*ui-display-commit* (and (entry-prop entry :read-only)
+                                                     (< commit (entry-marked-at entry))
+                                                     (entry-editable-in entry))))
+                    (apply #'ui:ui-dispatch run handle (event-keyword kind) payload))))))))))
 
 ;;; ---- an agent's action, focus ----
 

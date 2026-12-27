@@ -18,6 +18,7 @@
   (children '() :type list)             ; handles, in order
   (secret-p t)                          ; true until ASK-SECRECY asked the run
   (marked-at 0 :type integer)           ; the commit that shows the :READ-ONLY mark
+  (editable-in nil :type (or null integer)) ; the last commit of the run before it
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)
@@ -120,7 +121,9 @@ mark on a container, or a move, concerns everything below."
   (let ((entry (find-entry backend handle)))
     (when entry
       (when (and (eq prop :read-only) value (not (entry-prop entry :read-only)))
-        (setf (entry-marked-at entry) (1+ (backend-commit-number backend))))
+        ;; the run is at the commit whose ops these are
+        (setf (entry-marked-at entry) (1+ (backend-commit-number backend))
+              (entry-editable-in entry) (1- (ui:ui-run-commit (backend-run backend)))))
       (setf (entry-node entry) node
             (entry-prop entry prop) value)
       (mark backend handle))))

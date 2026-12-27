@@ -120,6 +120,14 @@
         (ok (no-frame-p page))
         (ok (equal "abc" (model-value run :text)) "the page has the mark now")))))
 
+(deftest the-run-refuses-what-gets-past-the-page
+  (with-webview-run (run backend (make-instance 'read-only-demo))
+    (put run :read-only t)
+    (let ((before (model-value run :text)))
+      (wv:webview-inject run (field-path "text") :change "typed")
+      (put run :agree t)
+      (ok (equal before (model-value run :text)) "a change with no page behind it"))))
+
 (deftest browser-read-only-test
   (if (not (browser-tests-p))
       (skip +browser-skip+)
