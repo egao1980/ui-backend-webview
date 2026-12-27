@@ -119,6 +119,8 @@ What nobody has checked yet: a screen reader. **VoiceOver and Accessibility Insp
 | windows (menus, tray, dialog, alert, file chooser) | not run | not run | not run | | |
 | clock | not run | not run | not run | | |
 | unlabelled | not run | not run | not run | | |
+| vocabulary | not run | not run | not run | | |
+| selection | not run | not run | not run | | |
 
 For each program, in each mode you can run: every control is reached with the keyboard alone, is announced with its role and name, a change of a `:live` node is announced, and a `:hidden` node is skipped.
 

@@ -559,7 +559,8 @@
     var below = window.innerHeight - rect.bottom - 2 * gap;
     var above = rect.top - 2 * gap;
     var under = el.offsetHeight <= below || below >= above;
-    var room = Math.max(48, under ? below : above);
+    /* RECT can fill the window: then EL lies over it, and is not squeezed */
+    var room = Math.max(Math.min(240, window.innerHeight - 2 * gap), under ? below : above);
     if (el.offsetHeight > room) {
       el.style.maxHeight = room + "px";
     }
@@ -781,16 +782,24 @@
 
   var STRIPS = "[role='tablist'], [role='toolbar']";
 
+  /* What floats over a strip is not in it. */
+  function ofStrip(strip, el) {
+    var over = el.closest("[popover], dialog");
+    return !over || !strip.contains(over);
+  }
+
   function stripItems(strip) {
     return all("button, a[href], [role='link']", strip).filter(function (el) {
-      return !el.disabled && !el.closest("[hidden]");
+      return !el.disabled && !el.closest("[hidden]") && ofStrip(strip, el);
     });
   }
 
   /* A tool bar with a field in it keeps a tab stop for each: the arrows are the
      field's. */
   function roving(strip) {
-    return !strip.querySelector("input, select, textarea, [data-ui-rows]");
+    return !all("input, select, textarea, [data-ui-rows]", strip).some(function (el) {
+      return ofStrip(strip, el);
+    });
   }
 
   function arrangeStrips() {
