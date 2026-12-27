@@ -157,16 +157,27 @@ it in the page (an agent's action; a tab the user picked)."
 ;;; ---- the page's events, on the UI thread ----
 
 (defun form-fields (backend entry)
-  "The fields under the form ENTRY, in tree order: their entries, by name."
+  "The entries of the fields a submit of the form ENTRY can carry, in tree order, as
+(keyword . entry): UI-FORM-FIELDS, asked for the entry in place of the value. Which
+checkboxes are on is for the page to say, so each is in it. So is a combobox, which
+the rule leaves to the view: it counts as a text input. Of one name, the first field:
+the page sends one value for a name."
   (let ((fields '()))
-    (labels ((walk (entry)
-               (dolist (child (entry-child-entries backend entry))
-                 (let ((name (entry-prop child :name)))
-                   (when (and (input-entry-p child) (stringp name)
-                              (not (assoc name fields :test #'string=)))
-                     (push (cons name child) fields)))
-                 (walk child))))
-      (walk entry))
+    (loop for (name field)
+            on (ui:ui-form-fields
+                entry
+                :class (lambda (entry)
+                         (let ((node (entry-node entry)))
+                           (if (typep node 'ui:combobox) 'ui:text-input (class-of node))))
+                :prop (lambda (entry prop)
+                        (ecase prop
+                          (:name (entry-prop entry :name))
+                          (:checked t)
+                          (:value entry)))
+                :children (lambda (entry) (entry-child-entries backend entry)))
+          by #'cddr
+          do (unless (assoc name fields)
+               (push (cons name field) fields)))
     (nreverse fields)))
 
 (defun own-field-value (field)
@@ -196,12 +207,12 @@ plist, and true when JSON was an object."
                       for (value found) = (multiple-value-bind (own own-p) (own-field-value field)
                                             (if own-p
                                                 (list own (and own t))
-                                                (multiple-value-list (gethash name object))))
+                                                (multiple-value-list (gethash (entry-prop field :name) object))))
                       ;; the page is not told what a secret checkbox stands for
                       for kept = (and (entry-secret-p field) (typep (entry-node field) '(or ui:checkbox ui:switch))
                                       (entry-prop field :value))
                       when found
-                        append (list (intern (string-upcase name) :keyword)
+                        append (list name
                                      (cond (kept (show kept))
                                            ((stringp value) value)
                                            (t (show value)))))

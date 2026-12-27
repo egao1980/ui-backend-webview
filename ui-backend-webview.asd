@@ -1,5 +1,5 @@
 (defsystem "ui-backend-webview"
-  :version "0.9.0"
+  :version "0.9.1"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -108,6 +108,7 @@
                (:file "constrained")
                (:file "charts")
                (:file "elements")
+               (:file "submits")
                (:file "window")
                (:file "window-thread"))
   :perform (test-op (o c)
