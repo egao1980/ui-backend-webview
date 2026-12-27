@@ -82,6 +82,64 @@ UI-CAPTURE, WEBVIEW-INJECT)."
 
 (defvar *run-counter* 0)
 
+(defstruct window-thread
+  "The one thread that makes the windows of this process, and what it is to do."
+  thread
+  (lock (bt:make-lock "window jobs"))
+  (wake (bt:make-semaphore))
+  (jobs '()))
+
+(defvar *window-thread* nil
+  "The kept WINDOW-THREAD, from the first :IN-PROCESS run on Linux on.")
+
+(defun start-window-thread ()
+  (let ((kept (make-window-thread)))
+    (setf (window-thread-thread kept)
+          (bt:make-thread
+           (lambda ()
+             (loop
+               (bt:wait-on-semaphore (window-thread-wake kept))
+               (funcall (bt:with-lock-held ((window-thread-lock kept))
+                          (pop (window-thread-jobs kept))))))
+           :name "webview-test windows"))
+    kept))
+
+(defun on-window-thread (function &key (start-timeout *timeout*) (timeout (* 6 *timeout*)))
+  "The value of FUNCTION, called on the one thread that makes the windows of this process.
+WebKitGTK belongs to the thread that first used it, for the life of the process, so a
+lost thread cannot be replaced. An error of FUNCTION is signalled here, and so is a
+thread that is gone, that is busy for START-TIMEOUT seconds, that FUNCTION left without
+returning, or on which FUNCTION takes longer than TIMEOUT."
+  (let* ((kept (or *window-thread* (setf *window-thread* (start-window-thread))))
+         (started (bt:make-semaphore))
+         (done (bt:make-semaphore))
+         (outcome :left)
+         (value nil)
+         (job (lambda ()
+                (bt:signal-semaphore started)
+                (unwind-protect
+                     (handler-case (setf value (funcall function)
+                                         outcome :returned)
+                       (error (e) (setf value e
+                                        outcome :failed)))
+                  (bt:signal-semaphore done)))))
+    (unless (bt:thread-alive-p (window-thread-thread kept))
+      (error "the window thread is gone: a run before this one ended it"))
+    (bt:with-lock-held ((window-thread-lock kept))
+      (setf (window-thread-jobs kept) (append (window-thread-jobs kept) (list job))))
+    (bt:signal-semaphore (window-thread-wake kept))
+    (unless (bt:wait-on-semaphore started :timeout start-timeout)
+      ;; not taken yet: it must not run later, when nobody waits for it
+      (bt:with-lock-held ((window-thread-lock kept))
+        (setf (window-thread-jobs kept) (substitute (constantly nil) job (window-thread-jobs kept))))
+      (error "the window thread did not take the run in ~D s: a run before this one did not end" start-timeout))
+    (unless (bt:wait-on-semaphore done :timeout timeout)
+      (error "the run on the window thread did not end in ~D s" timeout))
+    (ecase outcome
+      (:returned value)
+      (:failed (error value))
+      (:left (error "the run left the window thread without returning, and ended it")))))
+
 (defun call-with-webview-run (program function &key (mode :browser) backend (agent-access :act) on-unavailable)
   "Run PROGRAM on a WEBVIEW-BACKEND (MODE, :OPEN NIL unless BACKEND is given) on a
 new thread, call FUNCTION with the run and the backend, and stop the run
@@ -95,10 +153,15 @@ HANDLER-BIND: it sees the restarts)."
          (thread (bt:make-thread
                   (lambda ()
                     (handler-case
-                        (handler-bind ((wv:webview-mode-unavailable
-                                         (lambda (condition)
-                                           (when on-unavailable (funcall on-unavailable condition)))))
-                          (ui:run-ui program :backend backend :name name :agent-access agent-access))
+                        (funcall (if (and (uiop:featurep :linux)
+                                          (eq (wv:webview-backend-mode backend) :in-process))
+                                     #'on-window-thread
+                                     #'funcall)
+                                 (lambda ()
+                                   (handler-bind ((wv:webview-mode-unavailable
+                                                    (lambda (condition)
+                                                      (when on-unavailable (funcall on-unavailable condition)))))
+                                     (ui:run-ui program :backend backend :name name :agent-access agent-access))))
                       (error (e) (setf failure e))))
                   :name name)))
     (multiple-value-prog1

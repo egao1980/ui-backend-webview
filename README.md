@@ -29,9 +29,11 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 | `:helper` (default) | a Lisp thread | cl-stack-webview's helper executable in its own process. The helper gets the document URL in its arguments and the one-time token on its standard input | yes |
 | `:in-process` | the webview's loop on the thread that called `run-ui` | a webview window in the image | yes |
 
+- **`:in-process` on Linux** (0.8.1): WebKitGTK belongs to the thread that first made a window, as long as the process lives. So the `:in-process` windows of a program belong to one thread: a program that starts a second run does it on that thread, after the first, or uses `:helper`. A run on another thread gets `webview-mode-unavailable` with the reason `:wrong-thread`; `(invoke-restart 'use-value :helper)` shows it in a process of its own. The backend does not move the run to a thread of its own: the program runs on the thread that called `run-ui`, with the bindings it has there. `:helper` has no such limit.
+- **Capture** is there where cl-stack-webview has it (`(cl-stack-webview:webview-features)`: Windows, and Linux since its 0.12.0.3). `backend-capabilities` says so.
 - `:open` is `t` (show the run), `nil` (open nothing) or a function, called once with the open URL in place of the system browser. The window modes always open their window.
 - The server binds `127.0.0.1` only, on port 0 unless `:port` is given. It lives from `backend-start` to `backend-stop`.
-- A mode that cannot show the run signals `webview-mode-unavailable` from `backend-start`, before the server starts and before any window opens. Its readers are `webview-error-mode`, `webview-error-reason` (`:not-loaded`, `:library-missing`, `:runtime-missing`, `:helper-failed`, and for a window that `:in-process` could not create `:window-failed`) and `webview-error-cause`. Restarts: `use-browser` (go on in `:browser`), `use-value` with another mode. Unhandled, nothing is left behind.
+- A mode that cannot show the run signals `webview-mode-unavailable` from `backend-start`, before the server starts and before any window opens. Its readers are `webview-error-mode`, `webview-error-reason` (`:not-loaded`, `:library-missing`, `:runtime-missing`, `:helper-failed`, and for a window that `:in-process` could not create `:window-failed` or `:wrong-thread`) and `webview-error-cause`. Restarts: `use-browser` (go on in `:browser`), `use-value` with another mode. Unhandled, nothing is left behind.
 
 ```lisp
 (handler-bind ((stack-ui-webview:webview-mode-unavailable
@@ -131,7 +133,7 @@ The default suites use a page-like client on the stack's HTTP client and HTML pa
 | Variable | Runs |
 |----------|------|
 | `UI_BACKEND_WEBVIEW_BROWSER_TESTS=1` | the page in headless Chrome or Edge through browser-protocol: the only suite that runs htmx and the static script. Keys, pointer and drag and drop are in `tests/vocabulary-browser.lisp` |
-| `CL_STACK_WEBVIEW_WINDOW_TESTS=1` | real `:helper` and `:in-process` windows (not `:in-process` on macOS), `ui-capture`, and the missing-runtime path on Windows |
+| `CL_STACK_WEBVIEW_WINDOW_TESTS=1` | real `:helper` and `:in-process` windows (not `:in-process` on macOS), `ui-capture`, and the missing-runtime path on Windows. `cl-repo test` does not install what the window system needs: `cl-repo install cl-stack-webview image-protocol image-backend-lisp` first. On Linux they need a display; a virtual one (Xvfb) will do |
 
 ## Accessibility (manual check)
 
