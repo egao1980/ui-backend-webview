@@ -86,6 +86,7 @@ no number."
 
 (defun flush (backend)
   "UI thread: turn the marks of the ops into at most one frame."
+  (settle-owned backend)
   (let* ((handles (shiftf (backend-dirty backend) '()))
          (tops (top-most backend handles))
          (shown (mapcar (lambda (entry) (and (entry-html entry) (element-html (entry-html entry)))) tops)))
@@ -146,16 +147,16 @@ it in the page (an agent's action; a tab the user picked)."
 as the page sends one (NIL: left out), and true; NIL and NIL for a field a person
 can fill in. A field without a value gives what an empty control sends; a select
 gives nothing, its page would send an option nobody chose."
-  (if (entry-prop field :read-only)
-      (let ((node (entry-node field))
-            (value (entry-prop field :value)))
-        (values (cond ((typep node 'ui:checkbox)
+  (let ((node (entry-node field))
+        (value (entry-prop field :value)))
+    (if (or (entry-prop field :read-only) (typep node 'ui:combobox))
+        (values (cond ((typep node '(or ui:checkbox ui:switch))
                        (and (entry-prop field :checked) (show (or value "on"))))
                       (value (show value))
-                      ((typep node 'ui:select-input) nil)
+                      ((typep node '(or ui:select-input ui:radio-group)) nil)
                       (t ""))
-                t))
-      (values nil nil)))
+                t)
+        (values nil nil))))
 
 (defun form-plist (backend entry json)
   "The plist of the form's own fields in tree order from the page's JSON object:
@@ -170,7 +171,7 @@ plist, and true when JSON was an object."
                                                 (list own (and own t))
                                                 (multiple-value-list (gethash name object))))
                       ;; the page is not told what a secret checkbox stands for
-                      for kept = (and (entry-secret-p field) (typep (entry-node field) 'ui:checkbox)
+                      for kept = (and (entry-secret-p field) (typep (entry-node field) '(or ui:checkbox ui:switch))
                                       (entry-prop field :value))
                       when found
                         append (list (intern (string-upcase name) :keyword)
@@ -180,61 +181,252 @@ plist, and true when JSON was an object."
                 t)
         (values nil nil))))
 
+(defun slider-number (entry string)
+  "STRING, the value of a range control, as a number of the kinds the slider
+ENTRY has, within its bounds; NIL when it is none."
+  (let* ((bounds (list (or (entry-prop entry :min) 0) (or (entry-prop entry :max) 100)))
+         (number (handler-case (json:decode string)
+                   (json:json-error () nil))))
+    (when (realp number)
+      (when (and (floatp number)
+                 (every #'rationalp (remove nil (list* (entry-prop entry :step) (entry-prop entry :value) bounds))))
+        (setf number (rationalize number)))
+      (max (first bounds) (min (second bounds) number)))))
+
+(defun changed-value (entry string)
+  "What a change to STRING, the page's, makes of ENTRY's node: => the prop, its
+value, and true unless STRING is nothing the node can have."
+  (typecase (entry-node entry)
+    ((or ui:checkbox ui:switch)
+     (values :checked (equal string "true") (member string '("true" "false") :test #'equal)))
+    (ui:slider
+     (let ((number (slider-number entry string)))
+       (values :value number number)))
+    (ui:split
+     (let ((position (ignore-errors (parse-integer string))))
+       (values :position position (typep position '(integer 1 99)))))
+    (ui:radio-group
+     (values :value string (assoc string (entry-prop entry :options) :test #'equal)))
+    (t (values :value string t))))
+
+(defun usable-p (backend entry &optional within)
+  "True when a person can use ENTRY's node now: it is mounted, and it and what it is
+in, up to the entry WITHIN (NIL: the application), are enabled and visible, no
+closed tree item among what it is in."
+  (loop for at = entry then (entry-above backend at)
+        until (or (null at) (eq at within) (zerop (entry-handle at)))
+        always (and (entry-prop at :enabled)
+                    (entry-prop at :visible)
+                    (or (eq at entry)
+                        (not (typep (entry-node at) 'ui:tree-item))
+                        (entry-prop at :expanded)))
+        finally (return (and at (or (null within) (eq at within))))))
+
+(defun row-key-of (backend entry row)
+  "The selection key of ROW, a number of a page: of the row of that index in a
+table, of the mounted row with that handle in another collection ENTRY. => the
+key, and true when ENTRY has such a row and a person can use it."
+  (if (typep (entry-node entry) 'ui:table)
+      (values row (and (assoc row (entry-prop entry :rows)) t))
+      (let ((item (find-entry backend row)))
+        (cond ((not (and item
+                         (typep (entry-node item) '(or ui:option ui:tree-item))
+                         (usable-p backend item entry)))
+               (values nil nil))
+              ((typep (entry-node entry) 'ui:tree) (values (key-path backend item entry) t))
+              (t (values (entry-key backend item) t))))))
+
+(defun picked-keys (backend entry rows mode)
+  "The selection a gesture on ROWS makes of ENTRY's: the ROWS alone at :SET, each
+of them taken out or added at the end at :TOGGLE. => the keys, and true unless it
+is no gesture on this list: a row it does not have, one that is disabled, one
+named twice, or more than its selection mode allows."
+  (let* ((multiple (eq (entry-prop entry :selection-mode) :multiple))
+         (keys (if (or multiple (and (eq mode :set) (null (rest rows))))
+                   (loop for row in rows
+                         for (key ok) = (multiple-value-list (row-key-of backend entry row))
+                         unless ok return :refused
+                         collect key)
+                   :refused))
+         (selected (entry-prop entry :selected)))
+    (cond ((or (eq keys :refused)
+               (/= (length rows) (length (remove-duplicates rows))))
+           (values nil nil))
+          ((eq mode :set) (values keys t))
+          (t (values (append (remove-if (lambda (key) (member key keys :test #'equal)) selected)
+                             (remove-if (lambda (key) (member key selected :test #'equal)) keys))
+                     t)))))
+
+(defun choose-option (backend entry option)
+  "UI thread: OPTION, an entry of a row of the combobox ENTRY, or any text where
+that may be the value, is chosen: => the value."
+  (let ((value (if (entry-p option) (entry-key backend option) option)))
+    (setf (entry-prop entry :text) (if (entry-p option) (entry-prop option :label) option))
+    (show-change backend entry :value value)
+    value))
+
+(defparameter +most-rows+ 1000
+  "The most rows a page is given at one request.")
+
+(defun range-payload (entry start count)
+  "The payload of a :RANGE of COUNT rows from START on, cut at the end of ENTRY's
+collection and at +MOST-ROWS+, and true unless there is no such row."
+  (let ((total (entry-prop entry :total)))
+    (if (and (integerp total) (< start total) (plusp count))
+        (values (list start (min count (- total start) +most-rows+)) t)
+        (values nil nil))))
+
+(defun opened-at (backend menu handle)
+  "The payload of an :OPEN of the context menu MENU at the node HANDLE, and true
+unless that node has another menu, or none, or cannot be used."
+  (let ((at (find-entry backend handle)))
+    (if (and at
+             (usable-p backend at)
+             (eql (context-menu-handle backend at) (entry-handle menu)))
+        (values (list (key-path backend at)) t)
+        (values nil nil))))
+
+(defun own-drop-rules-p (run)
+  "True when RUN's program has event rules of its own about the source of a drop.
+The run judges those for a view's event and an agent's, but UI-DISPATCH has no way
+to name the source of the display's."
+  (labels ((about-drop-p (form)
+             (and (consp form)
+                  (or (and (eq (first form) :drop) (consp (rest form)))
+                      (loop for rest = form then (cdr rest)
+                            while (consp rest) thereis (about-drop-p (car rest)))))))
+    (some #'about-drop-p (set-difference (ui:ui-run-event-rules run) (ui:ui-event-rules) :test #'equal))))
+
+(defun drop-payload (backend entry source position child)
+  "The payload of a :DROP on ENTRY's node of the node with the handle SOURCE, at
+POSITION of the child with the handle CHILD (0: the node itself). => the payload,
+and true unless there is nothing to drag, no such child, or a rule against it."
+  (let* ((from (find-entry backend source))
+         (payload (and from (usable-p backend from) (entry-prop from :drag)))
+         (at (and (plusp child) (find-entry backend child))))
+    (cond ((or (null payload)
+               (eq from entry)          ; the run's default rule
+               (if (zerop child)
+                   (not (eq position :on))
+                   (not (and at (eq (entry-above backend at) entry) (usable-p backend at)))))
+           (values nil nil))
+          ((own-drop-rules-p (backend-run backend))
+           (unless (shiftf (backend-drops-refused backend) t)
+             (ui:ui-backend-warn (backend-run backend) :drop
+                                 :message "Drops in the page are refused: the program's rules about them cannot be asked."))
+           (values nil nil))
+          (t (values (list payload position (and at (entry-key backend at))) t)))))
+
 (defun event-payload (backend entry kind arguments)
   "What UI-DISPATCH gets for KIND on ENTRY's node, the echo written first.
 => the payload (a list), and true unless the event is to be dropped."
   (let ((node (entry-node entry))
         (value (first arguments)))
-    (cond ((kind-in-p kind "change")
-           (flet ((change (prop value)
-                    (cond ((entry-secret-p entry))
-                          ;; typed before the read-only mark, whose frame took it out of the control
-                          ((entry-prop entry :read-only)
-                           (show-change backend entry prop value)
-                           (flush backend))
-                          (t (echo backend entry prop value)))
-                    (values (list value) t)))
-             (cond ((not (typep node 'ui:checkbox)) (change :value value))
-                   ((equal value "true") (change :checked t))
-                   ((equal value "false") (change :checked nil))
-                   (t (values nil nil)))))
-          ((kind-in-p kind "submit")
-           (if (typep node 'ui:form)
-               (multiple-value-bind (plist ok) (form-plist backend entry value)
-                 (values (list plist) ok))
-               (values (list value) t)))
-          ((kind-in-p kind "toggle")
-           (when (typep node 'ui:details) (echo backend entry :open value))
-           (values (list value) t))
-          ((kind-in-p kind "select")
-           (let ((tab (nth value (entry-prop entry :tabs))))
-             (cond (tab (show-change backend entry :active (car tab))
-                        (values (list (car tab)) t))
-                   (t (values nil nil)))))
-          ((kind-in-p kind "button")
-           (let ((button (nth value (entry-prop entry :buttons))))
-             (if button (values (list (car button)) t) (values nil nil))))
-          (t (values arguments t)))))
+    (flet ((show-now (prop value)
+             (show-change backend entry prop value)
+             (flush backend)))
+      (cond ((kind-in-p kind "change")
+             (multiple-value-bind (prop value ok) (changed-value entry value)
+               (cond ((not ok) (values nil nil))
+                     (t (cond ((entry-secret-p entry))
+                              ;; typed before the read-only mark, whose frame took it out of the control
+                              ((entry-prop entry :read-only) (show-now prop value))
+                              (t (echo backend entry prop value)))
+                        (values (list value) t)))))
+            ((kind-in-p kind "submit")
+             (if (typep node 'ui:form)
+                 (multiple-value-bind (plist ok) (form-plist backend entry value)
+                   (values (list plist) ok))
+                 (values (list value) t)))
+            ((kind-in-p kind "toggle")
+             (typecase node
+               (ui:details (echo backend entry :open value))
+               (ui:tree-item (show-now :expanded value)))
+             (values (list value) t))
+            ((kind-in-p kind "select")
+             (let ((tab (nth value (entry-prop entry :tabs))))
+               (cond (tab (show-change backend entry :active (car tab))
+                          (values (list (car tab)) t))
+                     (t (values nil nil)))))
+            ((kind-in-p kind "pick")
+             (if (typep node 'ui:combobox)
+                 (multiple-value-bind (key ok)
+                     (if (and (eq (second arguments) :set) (= (length value) 1))
+                         (row-key-of backend entry (first value))
+                         (values nil nil))
+                   (when ok
+                     (choose-option backend entry (find-entry backend (first value)))
+                     (flush backend))
+                   (values (list key) ok))
+                 (multiple-value-bind (keys ok) (picked-keys backend entry value (second arguments))
+                   (when ok (show-now :selected keys))
+                   (values (list keys) ok))))
+            ((kind-in-p kind "search")
+             (unless (entry-secret-p entry) (echo backend entry :text value))
+             (values (list value) t))
+            ((kind-in-p kind "activate")
+             (multiple-value-bind (key ok) (row-key-of backend entry value)
+               (values (list key) ok)))
+            ((kind-in-p kind "range") (apply #'range-payload entry arguments))
+            ((kind-in-p kind "open") (opened-at backend entry value))
+            ((kind-in-p kind "drop")
+             (apply #'drop-payload backend entry arguments))
+            ((kind-in-p kind "button")
+             (let ((button (nth value (entry-prop entry :buttons))))
+               (if button (values (list (car button)) t) (values nil nil))))
+            (t (values arguments t))))))
+
+(defparameter +first-rows+ 20
+  "How many rows a tree item is asked for when it is opened and has none.")
+
+(defun dispatch-page-event (backend entry kind arguments commit)
+  "UI thread: give the run the event KIND of ENTRY's node, from a page that showed
+COMMIT, and what follows from it. A selection the run's rules refuse is taken
+back in the page."
+  (let* ((run (backend-run backend))
+         (handle (entry-handle entry))
+         (node (entry-node entry))
+         (combobox (typep node 'ui:combobox))
+         (lazy (and (kind-in-p kind "toggle") (first arguments) (lazy-item-p entry)))
+         (before (loop for prop in '(:selected :text :value) collect prop collect (entry-prop entry prop))))
+    (multiple-value-bind (payload ok) (event-payload backend entry kind arguments)
+      (when ok
+        (multiple-value-bind (message state)
+            ;; the run refuses a change of a read-only field, but for one made
+            ;; before the page had the mark
+            (let ((ui:*ui-display-commit* (and (entry-prop entry :read-only)
+                                               (< commit (entry-marked-at entry))
+                                               (entry-editable-in entry))))
+              (apply #'ui:ui-dispatch run handle
+                     (if (and combobox (kind-in-p kind "pick")) :change (event-keyword kind))
+                     payload))
+          (when (and (kind-in-p kind "pick") (null message) (null state)
+                     (or (not combobox) (entry-prop entry :on-change) (owned-props node)))
+            (if combobox
+                (progn (setf (entry-prop entry :text) (getf before :text))
+                  (show-change backend entry :value (getf before :value)))
+                (show-change backend entry :selected (getf before :selected)))
+            (flush backend)))
+        (when (and combobox (kind-in-p kind "search") (entry-prop entry :free))
+          (unless (entry-secret-p entry) (echo backend entry :value (first payload)))
+          (ui:ui-dispatch run handle :change (first payload)))
+        (when lazy
+          (ui:ui-dispatch run handle :range 0
+                          (min +first-rows+ (or (entry-prop entry :total) +first-rows+))))))))
 
 (defun deliver-event (backend handle kind arguments commit)
   "UI thread, between batches' ops: one event of a page that showed COMMIT. An
 event for a handle that is not mounted, or of a kind its node does not list now,
-is dropped. The run is told when a change was made before the page had the read-only
-mark: it refuses every other one."
+is dropped."
   (let ((run (backend-run backend)))
     (when (and run (ui:ui-run-live-p run))
       (if (zerop handle)
           (apply #'ui:ui-dispatch run 0 (event-keyword kind) arguments)
           (let ((entry (find-entry backend handle)))
             (when (and entry
-                       (entry-attached-p backend entry)
+                       (usable-p backend entry)
                        (member kind (listed-kinds entry commit) :test #'string=))
-              (multiple-value-bind (payload ok) (event-payload backend entry kind arguments)
-                (when ok
-                  (let ((ui:*ui-display-commit* (and (entry-prop entry :read-only)
-                                                     (< commit (entry-marked-at entry))
-                                                     (entry-editable-in entry))))
-                    (apply #'ui:ui-dispatch run handle (event-keyword kind) payload))))))))))
+              (dispatch-page-event backend entry kind arguments commit)))))))
 
 ;;; ---- an agent's action, focus ----
 
@@ -250,11 +442,18 @@ mark: it refuses every other one."
                  (flush backend)))
           (case action
             (:change (cond ((entry-secret-p entry))
-                           ((typep node 'ui:checkbox) (put :checked (and value t)))
+                           ((typep node 'ui:combobox)
+                            (choose-option backend entry (or (child-with-key backend entry value) value))
+                            (flush backend))
+                           ((typep node '(or ui:checkbox ui:switch)) (put :checked (and value t)))
+                           ((typep node 'ui:split) (put :position value))
                            ((input-entry-p entry) (put :value value))))
-            (:toggle (when (typep node 'ui:details)
-                       (put :open (if payload (and value t) (not (entry-prop entry :open))))))
-            (:select (when (typep node 'ui:tabs) (put :active value))))))))
+            (:search (unless (entry-secret-p entry) (put :text value)))
+            (:toggle (let ((prop (typecase node (ui:details :open) (ui:tree-item :expanded))))
+                       (when prop
+                         (put prop (if payload (and value t) (not (entry-prop entry prop)))))))
+            (:select (cond ((typep node 'ui:tabs) (put :active value))
+                           ((typep node '(or ui:listbox ui:tree ui:table)) (put :selected value)))))))))
   (call-next-method))
 
 (defmethod ui:backend-focus ((backend webview-backend) handle)

@@ -28,6 +28,9 @@
    (run :initform nil :accessor backend-run)
    (entries :initform (make-hash-table) :reader backend-entries)
    (dirty :initform '() :accessor backend-dirty)
+   (unsettled :initform '() :accessor backend-unsettled)
+   (drops-refused :initform nil :accessor backend-drops-refused
+                  :documentation "True once the program was told that its drop rules cannot be asked.")
    (touched :initform '() :accessor backend-touched)
    (surface :initform nil :accessor backend-surface)
    (painted :initform nil :accessor backend-painted-p)
@@ -38,6 +41,7 @@
    (port :initform nil :accessor backend-port)
    (token :initform nil :accessor backend-token)
    (event-path :initform nil :accessor backend-event-path)
+   (resolver :initform nil :accessor backend-resolver)
    (commit :initform 0 :accessor backend-commit-number)
    (snapshot :initform nil :accessor backend-snapshot)
    (streams :initform '() :accessor backend-streams)

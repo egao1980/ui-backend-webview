@@ -73,9 +73,9 @@
   t)
 
 (defmethod ui:backend-capabilities ((backend webview-backend))
-  (if (mode-capture-p (webview-backend-mode backend))
-      (list :raw-html t :capture t)
-      (list :raw-html t)))
+  (append (list :raw-html t :tooltip t :context-menu t :popover t :drag-and-drop t)
+          (when (mode-capture-p (webview-backend-mode backend))
+            (list :capture t))))
 
 (defun secret-shown-p (backend)
   "UI thread: is a secret node mounted?"

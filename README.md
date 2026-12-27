@@ -61,7 +61,35 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.
   - Several at once: an alert is over a file chooser, that is over a dialog; of equal ones the last in the tree is on top.
   - An alert shows the program's buttons and no other. With none it shows `OK`, which reports `:on-close`. With no title it shows its kind.
-- **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. A drop cannot come from a page: `(webview-inject run key-path :drop paths)` reports one, as it reports any event a test wants to fake.
+- **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. Files dropped on the window do not reach the program: `(webview-inject run key-path :drop paths)` reports such a drop, as it reports any event a test wants to fake.
+
+## The vocabulary of ui-protocol 0.8.0 (0.6.0)
+
+Every node is shown; `:tooltip`, `:context-menu`, `:popover` and `:drag-and-drop` are supported. Native HTML comes first, ARIA where HTML has nothing.
+
+| Node | In the page | Keys |
+|------|-------------|------|
+| heading, separator, progress, link, list, status bar | `h1`-`h6`, `hr`, `<progress>`, `<a>`, `ul`/`ol`, `role="status"` | a link without `:href` is a `role="link"`: Enter |
+| slider, switch, radio group | `<input>`: `range`, `checkbox` with `role="switch"`, `radio` in a `<fieldset>` | the browser's own |
+| tool bar | `role="toolbar"` | one tab stop, arrows between the buttons. With a field in it, a tab stop for each |
+| split | two panes and a `role="separator"` | arrows by 1, with Shift by 10, Home, End |
+| list box, tree, table with a selection | `listbox`, `tree`, `grid`. The list has the focus, `aria-activedescendant` names the row | arrows, Home, End, Page Up and Down, a letter. Space toggles, Shift and an arrow extends, Enter activates. In a tree Right opens and goes in, Left closes and goes out |
+| combobox | `<input role="combobox">` and its list | typing searches. Down opens, Enter takes, Escape closes |
+| menu bar, context menu | `<details>` and `role="menu"` | arrows, Home, End, a letter, Escape. Shift+F10 or the menu key opens a context menu |
+| popover, dialog with `:modal nil` | a `popover` at its anchor or in the middle | Escape reports `:on-close`; for a popover, so does a press outside |
+| collection | the mounted rows, and one element as high as those that are not | |
+
+- **Shortcuts.** A menu item with a shortcut has `aria-keyshortcuts` (#11).
+- **Rows on request.** What is scrolled into view and not mounted is asked for with `:on-range`: the rows in view with a page before and a page after, at most 1000.
+- **The page is not believed.** A `pick`, `open`, `range`, `drop` or `change` that names a node or row that is not there, that is disabled or read-only, or that the selection mode does not allow is refused, and the run goes on. A gesture that the program's rules refuse is taken back in the page.
+- `assets/ui-webview.css` holds the looks that canvas-protocol's theme does not have yet ([canvas-protocol#77](https://github.com/egao1980/canvas-protocol/issues/77)).
+
+**Limits**
+
+- **Drops and the program's own rules.** `ui-dispatch` cannot say which node was dropped ([ui-protocol#108](https://github.com/egao1980/ui-protocol/issues/108)). So a program that has a rule about `(:drop ...)` gets no drop from the page: all are refused, with one warning for a run. Without such a rule drops work, and a node cannot be dropped on itself. Drops by an agent are judged as always.
+- **Busy refuses nothing.** `:busy t` is shown (`aria-busy`) and the node still works, as the contract says. A program that wants it refused gives a rule.
+- **Drag and drop has no keys.** Give the program a command that does the same.
+- Under a secret node the rows of a combobox, a list, a tree and a table are marks.
 
 ## Tests
 
@@ -73,7 +101,7 @@ The default suites use a page-like client on the stack's HTTP client and HTML pa
 
 | Variable | Runs |
 |----------|------|
-| `UI_BACKEND_WEBVIEW_BROWSER_TESTS=1` | the page in headless Chrome or Edge through browser-protocol: the only suite that runs htmx and the static script |
+| `UI_BACKEND_WEBVIEW_BROWSER_TESTS=1` | the page in headless Chrome or Edge through browser-protocol: the only suite that runs htmx and the static script. Keys, pointer and drag and drop are in `tests/vocabulary-browser.lisp` |
 | `CL_STACK_WEBVIEW_WINDOW_TESTS=1` | real `:helper` and `:in-process` windows (not `:in-process` on macOS), `ui-capture`, and the missing-runtime path on Windows |
 
 ## Accessibility (manual check)
@@ -91,6 +119,8 @@ What nobody has checked yet: a screen reader. **VoiceOver and Accessibility Insp
 | windows (menus, tray, dialog, alert, file chooser) | not run | not run | not run | | |
 | clock | not run | not run | not run | | |
 | unlabelled | not run | not run | not run | | |
+| vocabulary | not run | not run | not run | | |
+| selection | not run | not run | not run | | |
 
 For each program, in each mode you can run: every control is reached with the keyboard alone, is announced with its role and name, a change of a `:live` node is announced, and a `:hidden` node is skipped.
 

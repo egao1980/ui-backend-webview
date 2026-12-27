@@ -6,6 +6,7 @@
   '(("click") ("change" "value") ("submit" "value") ("toggle" "value")
     ("select" "index") ("sort" "value") ("page" "value") ("activate" "index")
     ("choose" "value") ("cancel") ("close") ("button" "index")
+    ("pick" "value" "mode") ("search" "value") ("range" "start" "count") ("open" "value") ("drop" "value" "position" "child")
     ("resize" "width" "height") ("focus" "value")
     ("app-appearance" "value") ("app-scale" "value") ("shortcut" "value"))
   "The locked payload table: event kind, then the fields sent besides handle, event and commit.")

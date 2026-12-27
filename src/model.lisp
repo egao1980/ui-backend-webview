@@ -44,6 +44,52 @@
         for child = (find-entry backend handle)
         when child collect child))
 
+(defun entry-above (backend entry)
+  "The entry ENTRY is in, or NIL."
+  (and (entry-parent entry) (find-entry backend (entry-parent entry))))
+
+(defun entry-key (backend entry)
+  (ui:ui-handle-key (backend-run backend) (entry-handle entry)))
+
+(defun key-path (backend entry &optional from)
+  "UI thread: the keys from below the entry FROM (NIL: the application) to ENTRY."
+  (loop with keys = '()
+        for at = entry then (entry-above backend at)
+        until (or (null at) (zerop (entry-handle at)) (eq at from))
+        do (push (entry-key backend at) keys)
+        finally (return keys)))
+
+(defun child-with-key (backend entry key &optional (type t))
+  "The child of ENTRY with KEY whose node is of TYPE, or NIL."
+  (find-if (lambda (child)
+             (and (typep (entry-node child) type)
+                  (equal (entry-key backend child) key)))
+           (entry-child-entries backend entry)))
+
+(defun reported-prop (node event)
+  "=> the prop EVENT reports of NODE, and the :INITIAL- prop that starts it."
+  (let ((row (and (typep node 'ui:ui-node)
+                  (assoc event (ui:ui-reported-props (class-name (class-of node)))))))
+    (values (second row) (third row))))
+
+(defun owned-props (node)
+  "The props of NODE that are the view's, not the model's."
+  (and (typep node 'ui:ui-node) (ui:node-owned-props node)))
+
+(defun settle-owned (backend)
+  "UI thread: what a view-owned prop of a new node shows: what the display's
+restoration record has for it, else the initial value the tree gives."
+  (dolist (handle (shiftf (backend-unsettled backend) '()))
+    (let ((entry (find-entry backend handle)))
+      (when (and entry (entry-attached-p backend entry))
+        (loop for (prop value) on (handler-case (ui:ui-node-state (key-path backend entry)
+                                                                  :run (backend-run backend))
+                                    ;; a hidden node, or one an agent may not see
+                                    (ui:ui-not-actionable () '()))
+              by #'cddr
+              unless (eq value :redacted)
+                do (setf (entry-prop entry prop) value))))))
+
 (defun mark (backend handle)
   (pushnew handle (backend-dirty backend)))
 
@@ -85,14 +131,23 @@ them, in tree order."
             (push (cons path entry) tops))))
       (mapcar #'cdr (sort tops #'path< :key #'car)))))
 
+(defun forget-below (backend entry)
+  "Drop the cached elements of everything below ENTRY."
+  (dolist (child (entry-child-entries backend entry))
+    (setf (entry-html child) nil)
+    (forget-below backend child)))
+
 (defun invalidate (backend entry)
   "Drop the cached element of ENTRY, of its children (what a child shows can
-depend on its parent's :A11Y :MERGE) and of everything above it."
-  (dolist (child (entry-child-entries backend entry))
-    (setf (entry-html child) nil))
+depend on its parent's :A11Y :MERGE, its rows and its selection; the rows of a
+tree on everything above them) and of everything above it."
+  (if (typep (entry-node entry) '(or ui:tree ui:tree-item))
+      (forget-below backend entry)
+      (dolist (child (entry-child-entries backend entry))
+        (setf (entry-html child) nil)))
   (loop while entry
         do (setf (entry-html entry) nil)
-           (setf entry (and (entry-parent entry) (find-entry backend (entry-parent entry))))))
+           (setf entry (entry-above backend entry))))
 
 (defun ask-secrecy (backend entry)
   "UI thread: ask the run whether ENTRY and each node below it is secret, itself or
@@ -109,12 +164,21 @@ mark on a container, or a move, concerns everything below."
   "A fresh tree: handle 0, the application, alone and marked."
   (clrhash (backend-entries backend))
   (setf (gethash 0 (backend-entries backend)) (make-entry 0 nil '())
+        (backend-unsettled backend) '()
+        (backend-drops-refused backend) nil
         (backend-dirty backend) (list 0)))
 
 ;;; ---- the five ops ----
 
 (defmethod ui:backend-create ((backend webview-backend) handle node props)
-  (setf (gethash handle (backend-entries backend)) (make-entry handle node (copy-alist props)))
+  (let ((entry (make-entry handle node (copy-alist props))))
+    (setf (gethash handle (backend-entries backend)) entry)
+    (dolist (prop (owned-props node))
+      (loop for event in '(:change :toggle :select)
+            do (multiple-value-bind (reported initial) (reported-prop node event)
+                 (when (eq reported prop)
+                   (setf (entry-prop entry prop) (entry-prop entry initial)))))
+      (pushnew handle (backend-unsettled backend))))
   handle)
 
 (defmethod ui:backend-set ((backend webview-backend) handle prop value node)
@@ -126,14 +190,24 @@ mark on a container, or a move, concerns everything below."
               (entry-editable-in entry) (1- (ui:ui-run-commit (backend-run backend)))))
       (setf (entry-node entry) node
             (entry-prop entry prop) value)
+      (when (and (eq prop :value) (typep node 'ui:combobox))
+        ;; the text of the option chosen before; the program's own comes after
+        (setf (entry-prop entry :text) nil))
       (mark backend handle))))
 
 (defun detach (backend entry)
   (let ((parent (and (entry-parent entry) (find-entry backend (entry-parent entry)))))
     (when parent
+      (note-menu backend parent entry)
       (setf (entry-children parent) (remove (entry-handle entry) (entry-children parent)))
       (mark backend (entry-handle parent)))
     (setf (entry-parent entry) nil)))
+
+(defun note-menu (backend parent entry)
+  "A menu came into the window PARENT or left it: which nodes of the window have a
+context menu is another answer now."
+  (when (and (typep (entry-node entry) 'ui:menu) (typep (entry-node parent) 'ui:window))
+    (forget-below backend parent)))
 
 (defmethod ui:backend-insert ((backend webview-backend) parent handle index)
   (let ((entry (find-entry backend handle))
@@ -144,6 +218,7 @@ mark on a container, or a move, concerns everything below."
              (index (max 0 (min (or index (length children)) (length children)))))
         (setf (entry-children into) (append (subseq children 0 index) (list handle) (subseq children index))
               (entry-parent entry) parent))
+      (note-menu backend into entry)
       (mark backend parent))))
 
 (defmethod ui:backend-remove ((backend webview-backend) parent handle)

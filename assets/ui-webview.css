@@ -1,0 +1,52 @@
+/* ui-webview.css -- what the page of ui-backend-webview needs besides canvas.css:
+   the parts of a view that float, select, open and drag. It uses the tokens of
+   the default theme and styles roles, aria-* and data-* only. These rules belong
+   in canvas.css (canvas-protocol#77). MIT licence. */
+[hidden] { display: none !important; }
+/* A popover has no shade and stands where the view puts it; data-popover="center" is the middle of the page. */
+[popover] { position: fixed; inset: auto; transform: none; margin: 0; max-height: calc(100vh - 16px); overflow: auto; color: var(--fg);
+  background: var(--raised); border: var(--line-width) solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+[popover]:not(:popover-open) { display: none; }
+[popover][role="dialog"] { width: max-content; max-width: min(26rem, calc(100vw - 32px)); padding: var(--pad-pane); box-shadow: var(--shadow); }
+[popover][data-popover="center"] { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: var(--pad-dialog); }
+[popover][role="listbox"], [popover][role="menu"] { z-index: 10; }
+[role="listbox"] { list-style: none; margin: 0; padding: var(--pad-menu); max-width: 32rem; max-height: 24rem; overflow-y: auto;
+  background: var(--raised); border: var(--line-width) solid var(--line); border-radius: var(--radius); }
+[role="tree"]:has(> li) { max-height: 24rem; overflow-y: auto; }
+[role="option"], [role="treeitem"] > [data-row] { padding: var(--pad-tree-item); border-radius: var(--radius-xs); cursor: default; user-select: none; }
+[role="option"] > small { display: block; color: var(--muted); }
+[role="option"]:hover:not([aria-disabled="true"]), [role="treeitem"] > [data-row]:hover { background: var(--hover); }
+[role="option"][aria-selected="true"], [role="treeitem"][aria-selected="true"] > [data-row] { background: var(--accent-soft); }
+[role="treeitem"]:has(> [data-row]) { padding: 0; }
+[data-marker] { display: inline-block; width: var(--indent); color: var(--muted); }
+[aria-expanded="false"] > [data-row] > [data-marker]::before { content: "\25B8"; }
+[aria-expanded="true"] > [data-row] > [data-marker]::before { content: "\25BE"; }
+:focus-visible [data-active]:is([role="option"], tr), :focus-visible [data-active] > [data-row], [popover] [data-active][role="option"] {
+  outline: var(--focus-width) solid var(--accent); outline-offset: calc(0px - var(--focus-width)); }
+[aria-disabled="true"] { opacity: var(--disabled-opacity); }
+[role="menuitemcheckbox"]::before, [role="menuitemradio"]::before, [role="menu"]:has([aria-checked]) [role="menuitem"]::before {
+  content: ""; width: var(--indent); }
+[role="menuitemcheckbox"][aria-checked="true"]::before { content: "\2713"; }
+[role="menuitemradio"][aria-checked="true"]::before { content: "\2022"; }
+input[role="switch"] { appearance: none; box-sizing: border-box; width: 2.25em; height: 1.25em; margin: 0; padding: 2px; border-radius: 1em;
+  background: var(--line-strong); cursor: pointer; }
+input[role="switch"]::before { content: ""; display: block; width: calc(1.25em - 4px); height: 100%; border-radius: 50%; background: var(--raised); }
+input[role="switch"]:checked { background: var(--accent); }
+input[role="switch"]:checked::before { margin-left: 1em; }
+input[role="switch"]:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) { input[role="switch"] { appearance: auto; } input[role="switch"]::before { content: none; } }
+details:has(> [role="menu"]) { position: relative; }
+details > [role="menu"] { position: absolute; z-index: 5; }
+nav:has(> details > [role="menu"]) { display: flex; gap: var(--gap-xs); }
+[data-split] > [role="separator"] { flex: none; width: var(--gap-m); margin: 0; border: 0; background: var(--line); cursor: col-resize; touch-action: none; }
+[data-split="vertical"] > [role="separator"] { width: auto; height: var(--gap-m); cursor: row-resize; }
+[data-split] > [role="separator"]:is(:hover, :focus-visible) { background: var(--accent); }
+[draggable="true"] { cursor: grab; }
+[data-drop="on"] { outline: var(--focus-width) dashed var(--accent); }
+[data-drop="before"] { box-shadow: 0 calc(0px - var(--focus-width)) 0 var(--accent); }
+[data-drop="after"] { box-shadow: 0 var(--focus-width) 0 var(--accent); }
+[aria-busy="true"] { cursor: progress; }
+button[aria-busy="true"]::after { content: ""; width: 1em; height: 1em; border: var(--tab-line) solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: canvas-busy 1s linear infinite; }
+@keyframes canvas-busy { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { button[aria-busy="true"]::after { animation: none; } }
