@@ -86,6 +86,11 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - A layout that cannot hold keeps the last rectangles (a stack when there are none yet) and logs ui-layout's report as a warning, once until a layout holds again.
   - A new width is on screen in about 7 ms, 25 ms at worst, for the two programs of `ui-layout/gallery`, and in about 40 ms for 30 texts of equal width in a row (headless Chrome, Windows).
   - Without the system, a `constrained` container is a stack.
+- **Charts** (0.9.0). The chart backend in use draws them. This library loads none: `(asdf:load-system "canvas-backend-svg")` registers one.
+  - `backend-capabilities` has its answer as `:charts`: canvas-backend-svg 0.6.0 draws horizontal bars, value labels and value lines. A chart that needs an option the chart backend does not draw is a `ui-unsupported-node` with the restarts `use-placeholder` and `skip-node`. So is every chart when there is no chart backend.
+  - `canvas:*chart-backend*` is read on the run's UI thread, where the pages are rendered. A program that binds it does so around `run-ui`.
+  - A chart's texts are escaped, and it brings no script and no style. A secret chart is marks.
+  - **Before 0.9.0 no chart was drawn**: its place in the page was empty, and nothing said so. The tests now look at the pixels of each kind of chart and of the other elements, light and dark. One element is still an empty box: `drawing-view` ([#42](https://github.com/egao1980/ui-backend-webview/issues/42)).
 - **Modal surfaces** (0.5.0). An alert, a file chooser and a dialog (not one with `:modal nil`) are `<dialog>` elements that the static script shows with `showModal`.
   - The surface is in view when it mounts and has the focus. What lies behind it cannot be clicked or focused, and its menu shortcuts do not fire. When the surface goes, the focus is back where it was.
   - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.

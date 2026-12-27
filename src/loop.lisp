@@ -68,14 +68,18 @@
 
 (defmethod ui:backend-supports-p ((backend webview-backend) class)
   ;; every node has a page form; tray, alert, file chooser, dialog and menus
-  ;; are rendered in the page
-  (declare (ignore class))
-  t)
+  ;; are rendered in the page. Only a chart needs somebody to draw it.
+  (or (and canvas:*chart-backend* t)
+      (not (subtypep class 'canvas:chart))))
 
 (defmethod ui:backend-capabilities ((backend webview-backend))
+  ;; :CHARTS is the answer of the chart backend in use on this thread. A run
+  ;; asks on its UI thread, which is where the pages are rendered.
   (append (list :raw-html t :tooltip t :context-menu t :popover t :drag-and-drop t :text-selection t)
           (when (mode-capture-p (webview-backend-mode backend))
-            (list :capture t))))
+            (list :capture t))
+          (when canvas:*chart-backend*
+            (list :charts (canvas:chart-backend-capabilities canvas:*chart-backend*)))))
 
 (defun secret-shown-p (backend)
   "UI thread: is a secret node mounted?"

@@ -1,12 +1,12 @@
 (defsystem "ui-backend-webview"
-  :version "0.8.1"
+  :version "0.9.0"
   :description "ui-protocol backend: canvas HTML in a system webview, a helper window or the browser, over rpc-backend-htmx on loopback"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; The core: transport, :browser mode, every backend generic function. No
   ;; native library. The window modes are "ui-backend-webview/window".
-  :depends-on ((:version "ui-protocol" "0.25.0")
-               (:version "canvas-protocol" "0.18.0")
+  :depends-on ((:version "ui-protocol" "0.27.1")
+               (:version "canvas-protocol" "0.20.0")
                (:version "html-protocol" "0.7.1")
                (:version "rpc-protocol" "0.4.0")
                (:version "rpc-backend-htmx" "0.12.0")
@@ -69,7 +69,9 @@
                "ui-layout/gallery"
                "ui-protocol/headless"
                "ui-protocol/gallery"
-               (:version "canvas-protocol" "0.8.1")
+               (:version "canvas-backend-svg" "0.6.0")
+               (:version "image-protocol" "0.4.0")
+               (:version "image-backend-lisp" "0.1.0")
                (:version "http-protocol" "0.10.1")
                (:version "http-backend-async" "0.10.1")
                (:version "event-backend-libuv" "0.2.14")
@@ -104,6 +106,8 @@
                (:file "text-selection")
                (:file "chords")
                (:file "constrained")
+               (:file "charts")
+               (:file "elements")
                (:file "window")
                (:file "window-thread"))
   :perform (test-op (o c)
