@@ -11,6 +11,10 @@
 (defparameter *timeout* 20
   "Seconds any wait on a socket, a thread or a run may take.")
 
+;;; What tells when it is there is waited for on a semaphore. WAIT-UNTIL is for
+;;; what tells nobody (a run's end, a browser's page): on Windows one look later
+;;; costs 30 ms, two ticks of the system's timer (#8).
+
 (defun wait-until (predicate &key (timeout *timeout*) (interval 0.02))
   "True as soon as PREDICATE returns true; NIL after TIMEOUT seconds."
   (let ((deadline (+ (get-internal-real-time) (* timeout internal-time-units-per-second))))
@@ -25,14 +29,14 @@
 signalled here; when it is not back in TIMEOUT seconds the thread is destroyed
 and that is an error. For calls that block on a run (UI-ACT, UI-WAIT-FOR,
 UI-CAPTURE, WEBVIEW-INJECT)."
-  (let* ((done nil) (values nil) (failure nil)
+  (let* ((done (bt:make-semaphore)) (values nil) (failure nil)
          (thread (bt:make-thread
                   (lambda ()
                     (handler-case (setf values (multiple-value-list (funcall function)))
                       (error (e) (setf failure e)))
-                    (setf done t))
+                    (bt:signal-semaphore done))
                   :name "deadline")))
-    (unless (wait-until (lambda () done) :timeout timeout)
+    (unless (bt:wait-on-semaphore done :timeout timeout)
       (bt:destroy-thread thread)
       (error "no answer in ~D s" timeout))
     (when failure (error failure))
@@ -190,6 +194,7 @@ HANDLER-BIND: it sees the restarts)."
   reader stream thread
   (lock (bt:make-lock "page"))
   (queue nil)
+  (arrived (bt:make-semaphore))      ; a signal for each event put into QUEUE
   (stream-error nil))
 
 (defun pass-gate (backend client)
@@ -243,12 +248,14 @@ the document, and (STREAM) the commit stream."
              (handler-case
                  (loop for event = (sse:read-sse-event reader)
                        while event
-                       do (bt:with-lock-held ((page-lock page))
-                            (setf (page-queue page)
-                                  (append (page-queue page)
-                                          (list (list (sse:sse-event-type event)
-                                                      (sse:sse-event-id event)
-                                                      (sse:sse-event-data event)))))))
+                       do (progn
+                            (bt:with-lock-held ((page-lock page))
+                              (setf (page-queue page)
+                                    (append (page-queue page)
+                                            (list (list (sse:sse-event-type event)
+                                                        (sse:sse-event-id event)
+                                                        (sse:sse-event-data event))))))
+                            (bt:signal-semaphore (page-arrived page))))
                (error (e) (setf (page-stream-error page) e))))
            :name "page stream"))
     page))
@@ -283,9 +290,8 @@ the document, and (STREAM) the commit stream."
 (defun next-event (page &key (timeout *timeout*))
   "The next event of the stream as (type id data), applied to the page when it is
 a commit frame; NIL when none came in TIMEOUT seconds."
-  (let ((event (wait-until (lambda ()
-                             (bt:with-lock-held ((page-lock page)) (pop (page-queue page))))
-                           :timeout timeout)))
+  (let ((event (when (bt:wait-on-semaphore (page-arrived page) :timeout timeout)
+                 (bt:with-lock-held ((page-lock page)) (pop (page-queue page))))))
     (when event
       (push event (page-frames page))
       (when (equal (first event) "commit")
@@ -304,12 +310,14 @@ a commit frame; NIL when none came in TIMEOUT seconds."
   (null (next-frame page :timeout seconds)))
 
 (defun sync-page (page run)
-  "Read frames until the page is at the run's commit. => true when it got there."
+  "Read frames until the page is at the run's commit. => true when it got there.
+Events posted before are dispatched and their commit is made first: the UI
+thread answers one call in the turn that makes it, and the second after it."
+  (on-ui run (constantly nil))
+  (on-ui run (constantly nil))
   (let ((backend (page-backend page)))
-    (declare (ignorable run))
-    (wait-until (lambda ()
-                  (loop while (next-frame page :timeout 0.05))
-                  (= (page-commit page) (wv:webview-backend-commit backend))))))
+    (loop until (= (page-commit page) (wv:webview-backend-commit backend))
+          always (next-frame page))))
 
 (defun page-element (page handle)
   (by-id (page-app page) (ui-id handle)))
@@ -317,9 +325,12 @@ a commit frame; NIL when none came in TIMEOUT seconds."
 (defun on-ui (run function)
   "Call FUNCTION on RUN's UI thread and return its values; an error when the
 thread does not get to it in *TIMEOUT* seconds."
-  (let ((done nil) (values nil))
-    (ui:ui-call (lambda () (setf values (multiple-value-list (funcall function)) done t)) :run run)
-    (unless (wait-until (lambda () done))
+  (let ((done (bt:make-semaphore)) (values nil))
+    (ui:ui-call (lambda ()
+                  (setf values (multiple-value-list (funcall function)))
+                  (bt:signal-semaphore done))
+                :run run)
+    (unless (bt:wait-on-semaphore done :timeout *timeout*)
       (error "the UI thread did not answer in ~D s" *timeout*))
     (values-list values)))
 

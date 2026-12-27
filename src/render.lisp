@@ -372,25 +372,45 @@ table is sorted by NAME ascending now."
          (sender "click" (show (or (entry-prop entry :tooltip) (entry-prop entry :icon) "Tray")) enabled)
          children)))
 
+(defun modal (entry rank kind title children &rest attributes)
+  "The element of the modal surface ENTRY: a <dialog>, which the static script
+shows over the page, the highest RANK on top. KIND is the event that Escape
+reports, if any. TITLE names it, unless the program gives it a name."
+  (let ((id (and title (format nil "modal-title-~D" (entry-handle entry)))))
+    (tag "dialog"
+         (append attributes
+                 (list :data-ui-modal rank :data-ui-dismiss kind
+                       :aria-labelledby (and (not (entry-a11y entry :label)) id)))
+         (and title (tag "h2" (list :id id) (show title)))
+         children)))
+
 (defmethod node-markup ((node ui:dialog) entry children)
-  (let ((title (entry-prop entry :title)))
-    (tag "section" (list :role "dialog" :aria-modal (and (entry-prop entry :modal) "true"))
-         (and title (tag "h2" '() (show title)))
-         children
-         (and (entry-prop entry :on-close)
-              (sender "close" "Close" (entry-prop entry :enabled))))))
+  (let* ((title (entry-prop entry :title))
+         (closes (entry-prop entry :on-close))
+         (content (append children
+                          (and closes
+                               (list (sender "close" "Close" (entry-prop entry :enabled)))))))
+    (if (entry-prop entry :modal)
+        (modal entry 20 (and closes (not (eq (entry-prop entry :dismiss) :none)) "close")
+               title content)
+        (tag "section" (list :role "dialog")
+             (and title (tag "h2" '() (show title)))
+             content))))
 
 (defmethod node-markup ((node ui:alert) entry children)
   (declare (ignore children))
-  (let ((title (entry-prop entry :title))
-        (enabled (entry-prop entry :enabled)))
-    (tag "section" (list :role "alertdialog" :data-alert (entry-prop entry :kind))
-         (and title (tag "h2" '() (show title)))
-         (tag "p" '() (show (entry-prop entry :text)))
-         (loop for (label) in (entry-prop entry :buttons)
-               for index from 0
-               collect (sender "button" (show label) enabled :data-ui-index index))
-         (and (entry-prop entry :on-close) (sender "close" "Close" enabled)))))
+  (let ((kind (entry-prop entry :kind))
+        (enabled (entry-prop entry :enabled))
+        (closes (entry-prop entry :on-close))
+        (text-id (format nil "modal-text-~D" (entry-handle entry))))
+    (modal entry 40 (and closes "close")
+           (or (entry-prop entry :title) (string-capitalize kind))
+           (cons (tag "p" (list :id text-id) (show (entry-prop entry :text)))
+                 (or (loop for (label) in (entry-prop entry :buttons) for index from 0
+                           collect (sender "button" (show label) enabled :data-ui-index index))
+                     ;; with nothing to press nobody without Escape gets out
+                     (and closes (list (sender "close" "OK" enabled)))))
+           :role "alertdialog" :data-alert kind :aria-describedby text-id)))
 
 (defmethod node-markup ((node ui:file-chooser) entry children)
   ;; a page gets no file paths from the system: the user types them, one a line
@@ -398,15 +418,15 @@ table is sorted by NAME ascending now."
   (let ((title (entry-prop entry :title))
         (enabled (entry-prop entry :enabled))
         (multiple (entry-prop entry :multiple)))
-    (tag "section" (list :role "dialog" :data-chooser (entry-prop entry :mode))
-         (and title (tag "h2" '() (show title)))
-         (tag "label" '()
-              (if multiple "Paths, one a line" "Path")
-              (if multiple
-                  (tag "textarea" (list :data-ui-paths t :rows 3 :disabled (not enabled)))
-                  (tag "input" (list :type "text" :data-ui-paths t :disabled (not enabled)))))
-         (and (entry-prop entry :on-choose) (sender "choose" "Choose" enabled))
-         (and (entry-prop entry :on-cancel) (sender "cancel" "Cancel" enabled)))))
+    (modal entry 30 (and (entry-prop entry :on-cancel) "cancel") title
+           (list (tag "label" '()
+                      (if multiple "Paths, one a line" "Path")
+                      (if multiple
+                          (tag "textarea" (list :data-ui-paths t :rows 3 :disabled (not enabled)))
+                          (tag "input" (list :type "text" :data-ui-paths t :disabled (not enabled)))))
+                 (and (entry-prop entry :on-choose) (sender "choose" "Choose" enabled))
+                 (and (entry-prop entry :on-cancel) (sender "cancel" "Cancel" enabled)))
+           :data-chooser (entry-prop entry :mode))))
 
 (defmethod node-markup ((node ui:drawing-view) entry children)
   ;; a placeholder until U4
