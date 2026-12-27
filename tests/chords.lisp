@@ -40,6 +40,28 @@ shortcuts used, newest first."))
         (ok (has (item "Mod+Meta+s") "aria-keyshortcuts" "Control+Meta+s"))
         (ok (has (item "Meta+s") "aria-keyshortcuts" "Meta+s"))))))
 
+(deftest keys-script-test
+  (with-webview-run (run backend (make-instance 'chords-demo))
+    (with-page (page backend :stream nil)
+      (let* ((urls (script-urls page))
+             (keys (position-if (lambda (url) (ends-with "/canvas-keys.js" url)) urls))
+             (own (position-if (lambda (url) (ends-with "/ui-webview.js" url)) urls)))
+        (ok (and keys own (< keys own)) "canvas-protocol's functions come before the script that calls them")
+        (ok (every (lambda (url) (starts-with "/" url)) urls) "every script is of the page's own origin")
+        (flet ((get-script (client index)
+                 (request client :get (format nil "~A~A" (origin backend) (nth index urls)))))
+          (multiple-value-bind (status source response) (get-script (page-client page) keys)
+            (ok (eql status 200))
+            (ok (search "javascript" (header (http:response-headers response) "content-type")))
+            (ok (equal source (map 'string #'code-char (canvas:asset-octets "canvas-keys.js")))
+                "the asset of canvas-protocol, unchanged"))
+          (ok (eql (get-script (make-client) keys) 403) "behind the same gate")
+          (let ((source (nth-value 1 (get-script (page-client page) own))))
+            (ok (search "canvasKeys.chord" source))
+            (ok (search "canvasKeys.resolve" source))
+            (ok (notany (lambda (part) (search part source)) '("function chord" "function resolve" "AltGraph" "userAgentData" "p{M}"))
+                "no copy of them is left")))))))
+
 (defun press-chords (browser events)
   "Dispatch a keydown for each of EVENTS, plists of KeyboardEvent fields. => the chord
 the page reports for each, or NIL."

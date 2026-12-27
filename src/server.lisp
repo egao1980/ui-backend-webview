@@ -217,7 +217,7 @@ The pages of this run are closed; start the run again."))
                      (and (url-in-process-list-p backend) +open-url-seconds+)
                      :on-token-replay
                      (lambda () (end-session backend))
-                     :page-title "ui" :page-scripts (list (list t +script+))))
+                     :page-title "ui" :page-keys t :page-scripts (list (list t +script+))))
          (handlers (htmx:make-htmx-handlers 'ui-document
                                             '(ui-event :mode :notify :methods (:post))
                                             '(ui-text :mode :notify :methods (:post))
