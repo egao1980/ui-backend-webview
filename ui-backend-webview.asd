@@ -86,6 +86,7 @@
                (:file "surfaces")
                (:file "vocabulary")
                (:file "refusals")
+               (:file "vocabulary-browser")
                (:file "window"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)

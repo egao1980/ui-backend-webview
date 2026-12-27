@@ -855,7 +855,14 @@
 
   function cursorOf(list) {
     var row = byId(cursors[list.id]);
-    return row && list.contains(row) && !row.closest("[hidden]") ? row : null;
+    if (!row || !list.contains(row)) {
+      return null;
+    }
+    /* a row in an item that was closed: the item */
+    for (var off = row.closest("[hidden]"); row && off; off = row && row.closest("[hidden]")) {
+      row = list.contains(off) ? off.closest(ROWS) : null;
+    }
+    return row;
   }
 
   function setCursor(list, row, scroll) {
@@ -1246,8 +1253,15 @@
 
   function rowHeight(list) {
     var rows = all(":scope > [data-ui-pos]", list);
-    var height = rows.reduce(function (sum, row) { return sum + row.offsetHeight; }, 0);
-    return height > 0 ? height / rows.length : 28;
+    var sum = 0;                    /* from the top of a row to that of the next, gap and all */
+    var count = 0;
+    rows.slice(1).forEach(function (row, i) {
+      if (row.previousElementSibling === rows[i]) {
+        sum += row.getBoundingClientRect().top - rows[i].getBoundingClientRect().top;
+        count++;
+      }
+    });
+    return sum > 0 ? sum / count : (rows[0] && rows[0].offsetHeight) || 28;
   }
 
   /* The part of the window through which what is in EL is seen: [top, bottom]. */
@@ -1497,6 +1511,11 @@
       settle(placeBefore);
     }
   });
+
+  /* htmx gives an element of a swap the attributes of the one it replaces for a
+     moment, for transitions; the page's CSP refuses a style given that way, and
+     arrange() has set it anew. */
+  window.htmx.config.attributesToSettle = [];
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { settle(null); });

@@ -192,6 +192,32 @@ and every text is zanzibar, but for what a person needs to fill in a field."))
                    :on-open '(:opened) :key "ctx")))
    :title "Everything" :a11y (and (demo-secret p) '(:secret t)) :key "main"))
 
+(defclass bars-demo (vocabulary-demo) ()
+  (:documentation "A menu bar, a tool bar, fields that cannot be changed and a dialog that is not modal."))
+
+(defmethod ui:ui-view ((p bars-demo) model)
+  (ui:window
+   (list*
+    (ui:menu-bar
+     (list (ui:menu "File" (list (ui:menu-item "Save" :shortcut "Ctrl+Shift+s" :on-click '(:save) :key "save")
+                                 (ui:menu-item "Quit" :on-click '(:quit) :key "quit"))
+                    :key "file")
+           (ui:menu "Edit" (list (ui:menu-item "Undo" :shortcut "Alt+u" :on-click '(:undo) :key "undo")) :key "edit"))
+     :key "bar")
+    (ui:toolbar (list (ui:button "Cut" :on-click '(:cut) :key "cut")
+                      (ui:button "Copy" :on-click '(:copy) :enabled nil :key "copy")
+                      (ui:button "Paste" :on-click '(:paste) :key "paste"))
+                :label "Edit" :key "tools")
+    (ui:slider "level" :label "Level" :min 0 :max 10 :value (getf model :level) :read-only t
+                       :on-change '(:set :level) :key "level")
+    (ui:radio-group "size" '(("s" . "Small") ("l" . "Large")) :legend "Size" :value (getf model :size)
+                                                              :read-only t :on-change '(:set :size) :key "size")
+    (ui:button "Open" :on-click '(:set :float t) :key "open")
+    (when (getf model :float)
+      (list (ui:dialog (list (ui:button "Inside" :on-click '(:inside) :key "inside"))
+                       :title "Beside" :modal nil :on-close '(:close) :key "beside"))))
+   :title "Bars" :key "main"))
+
 (defmacro with-vocabulary-page ((run page &rest arguments) &body body)
   (let ((backend (gensym "BACKEND")))
     `(with-webview-run (,run ,backend (make-instance 'vocabulary-demo ,@arguments))
@@ -287,6 +313,15 @@ and every text is zanzibar, but for what a person needs to fill in a field."))
         (ok (sync-page page run))
         (ok (has (node "float") "popover" "manual" "data-ui-anchor" (ui-id (demo-handle run "more"))
                  "data-ui-dismiss" "close" "data-ui-outside" ""))))))
+
+(deftest key-shortcuts-markup-test
+  ;; #11: a chord says Ctrl, ARIA says Control
+  (with-webview-run (run backend (make-instance 'bars-demo))
+    (let ((page (open-page backend)))
+      (flet ((item (&rest path) (path-element page run (list* "main" "bar" path))))
+        (ok (has (item "file" "save") "aria-keyshortcuts" "Control+Shift+s" "data-ui-shortcut" "Ctrl+Shift+s"))
+        (ok (has (item "edit" "undo") "aria-keyshortcuts" "Alt+u"))
+        (ok (has (item "file" "quit") "aria-keyshortcuts" nil))))))
 
 ;;; ---- events ----
 
