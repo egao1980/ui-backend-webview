@@ -260,7 +260,7 @@ and kill it when it does not go. Idempotent."
     (cl-stack-webview:webview-library-missing (condition)
       (values :library-missing condition))
     (cl-stack-webview:webview-error (condition)
-      (values :helper-failed condition))))
+      (values :window-failed condition))))
 
 (defmethod mode-painted ((mode (eql :in-process)) backend)
   (let ((surface (backend-surface backend)))

@@ -19,6 +19,10 @@
   "The longest a stream is silent: a comment goes out, which is also how a page
 that went away is noticed.")
 
+(defparameter +open-url-seconds+ 120
+  "How long the open URL is good for when the system browser gets it: a browser
+that has to start first makes it in this time.")
+
 (defvar *backend* nil
   "The backend a request is for.")
 
@@ -132,11 +136,30 @@ backend stops or the page goes away."
 
 ;;; ---- start and stop ----
 
+(defun url-in-process-list-p (backend)
+  "True when the open URL goes to a program as its argument, where every user of
+the machine can read it."
+  (and (eq (webview-backend-mode backend) :browser)
+       (eq (backend-open backend) t)))
+
+(defun end-session (backend)
+  "The open URL was used twice: somebody else read it. The gate lets nobody in any
+more; close the pages that are open."
+  (bt:with-lock-held ((backend-lock backend))
+    (setf (backend-session-ended-p backend) t))
+  (close-streams backend)
+  (warn "ui-backend-webview: the open URL was used twice, so somebody else may have read it. ~
+The pages of this run are closed; start the run again."))
+
 (defun start-server (backend)
   "Bind the server and publish port, token and routes. The mode was claimed."
   (let* ((token (secrets:token-urlsafe 32))
          (transport (htmx-canvas:make-canvas-htmx-transport
                      :prefix +prefix+ :index 'ui-document :token token
+                     :token-lifetime
+                     (and (url-in-process-list-p backend) +open-url-seconds+)
+                     :on-token-replay
+                     (lambda () (end-session backend))
                      :page-title "ui" :page-scripts (list (list t +script+))))
          (handlers (htmx:make-htmx-handlers 'ui-document
                                             '(ui-event :mode :notify :methods (:post))

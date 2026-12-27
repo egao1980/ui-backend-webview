@@ -9,4 +9,5 @@
                     (#:sse #:sse-protocol)
                     (#:html #:html-protocol)
                     (#:json #:json-protocol)
+                    (#:process #:process-protocol)
                     (#:bt #:bordeaux-threads)))

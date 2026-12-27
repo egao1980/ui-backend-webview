@@ -41,6 +41,7 @@
    (commit :initform 0 :accessor backend-commit-number)
    (snapshot :initform nil :accessor backend-snapshot)
    (streams :initform '() :accessor backend-streams)
+   (session-ended :initform nil :accessor backend-session-ended-p)
    (published :initform (bt:make-condition-variable :name "ui-backend-webview commit")
               :reader backend-published)
    ;; any thread

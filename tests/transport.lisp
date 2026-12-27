@@ -217,3 +217,46 @@
       (let ((client (make-client)))
         (ok (eql (request client :get (first opened)) 303))
         (ok (eql (request client :get (wv:webview-backend-url backend)) 200))))))
+
+(defun call-with-url-opener (opener function)
+  "Call FUNCTION while OPEN-URL gives every URL to OPENER, on every thread: no
+browser starts."
+  (let ((old process:*url-opener*))
+    (setf process:*url-opener* opener)
+    (unwind-protect (funcall function)
+      (setf process:*url-opener* old))))
+
+;;; #1: with :OPEN T the open URL is an argument of the opener, in the process list.
+(deftest open-url-in-the-process-list-test
+  (let ((opened '()))
+    (call-with-url-opener
+     (lambda (url) (push url opened))
+     (lambda ()
+       (testing "the browser comes first, somebody else later: both are out"
+         (with-gallery-run (run b :counter :backend (wv:make-webview-backend :mode :browser :open t))
+           (ok (wait-until (lambda () opened)))
+           (ok (equal opened (list (wv:webview-open-url b))) "the opener got the open URL, once")
+           (let ((url (wv:webview-backend-url b)))
+             (with-page (page b)
+               (ok (eql (request (page-client page) :get url) 200))
+               (ok (wait-until (lambda () (eql 1 (wv:webview-backend-views b)))))
+               (ok (eql (request (make-client) :get (first opened)) 403) "the second gets nothing")
+               (ok (eql (request (page-client page) :get url) 403) "the session is over")
+               (ok (eql (request (page-client page) :post (page-event-url page)
+                                                    :form-data '(("handle" . "3") ("event" . "click") ("commit" . "1")))
+                        403))
+               (ok (wait-until (lambda () (not (bt:thread-alive-p (page-thread page)))))
+                   "the open stream was closed")
+               (ok (eql 0 (wv:webview-backend-views b)))))))
+       (testing "a new run starts clean"
+         (with-gallery-run (run b :counter :backend (wv:make-webview-backend :mode :browser :open t))
+           (with-page (page b)
+             (fire page (handle-of run '("main" "inc")) "click")
+             (ok (next-frame page)))))))))
+
+(deftest open-url-twice-without-an-opener-test
+  (with-gallery-run (run b :counter)
+    (with-page (page b)
+      (ok (eql (request (make-client) :get (wv:webview-open-url b)) 403))
+      (ok (eql (request (page-client page) :get (wv:webview-backend-url b)) 200)
+          "with :OPEN NIL nobody else saw the URL: a second use is refused, the page stays"))))

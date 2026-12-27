@@ -59,22 +59,19 @@ started when it does."
   (declare (ignore backend))
   nil)
 
-(defun browser-command (url)
-  "The command that opens URL in the system browser."
-  (or #+(or windows win32) (list "rundll32" "url.dll,FileProtocolHandler" url)
-      #+darwin (list "open" url)
-      (list "xdg-open" url)))
-
 (defun open-system-browser (url)
-  "Open URL in the system browser through process-protocol. The opener gets the
-open URL as its argument: there is no other way to hand a URL to a browser."
+  "Open URL in the system browser (process-protocol's OPEN-URL). The opener gets
+the open URL as its argument, and the process list shows it: START-SERVER gives
+such a URL +OPEN-URL-SECONDS+ and ends the session when it is used twice."
   (restart-case
-      (handler-case (process:launch (browser-command url))
+      (handler-case (process:open-url url)
         (error (cause)
           (error 'webview-error
                  :message (format nil "the system browser could not be opened: ~A" cause))))
     (continue ()
-      :report "Go on without a browser; (webview-open-url backend) is the URL to open."
+      :report (lambda (stream)
+                (format stream "Go on without a browser; (webview-open-url backend) is the URL to open, for ~D seconds after the start."
+                        +open-url-seconds+))
       nil)))
 
 (defmethod mode-open ((mode (eql :browser)) backend run)

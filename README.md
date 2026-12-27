@@ -30,7 +30,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 
 - `:open` is `t` (show the run), `nil` (open nothing) or a function, called once with the open URL in place of the system browser. The window modes always open their window.
 - The server binds `127.0.0.1` only, on port 0 unless `:port` is given. It lives from `backend-start` to `backend-stop`.
-- A mode that cannot show the run signals `webview-mode-unavailable` from `backend-start`, before the server starts and before any window opens. Its readers are `webview-error-mode`, `webview-error-reason` (`:not-loaded`, `:library-missing`, `:runtime-missing`, `:helper-failed`) and `webview-error-cause`. Restarts: `use-browser` (go on in `:browser`), `use-value` with another mode. Unhandled, nothing is left behind.
+- A mode that cannot show the run signals `webview-mode-unavailable` from `backend-start`, before the server starts and before any window opens. Its readers are `webview-error-mode`, `webview-error-reason` (`:not-loaded`, `:library-missing`, `:runtime-missing`, `:helper-failed`, and for a window that `:in-process` could not create `:window-failed`) and `webview-error-cause`. Restarts: `use-browser` (go on in `:browser`), `use-value` with another mode. Unhandled, nothing is left behind.
 
 ```lisp
 (handler-bind ((stack-ui-webview:webview-mode-unavailable
@@ -45,6 +45,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
 - **One frame per commit.** Each commit that changes the page is one SSE event `commit` whose id is the commit number. It swaps each top-most changed node whole (`hx-swap-oob`). A page that reconnects behind gets one full frame. `(webview-backend-commit backend)` is the number; `(webview-backend-views backend)` counts the open pages.
 - **One static script.** `assets/ui-webview.js` reports what the user does, with the fields `(webview-event-payloads)` lists for each kind. There is no inline script and no `eval`: the page runs under `script-src 'self'`.
 - **The gate.** `(webview-open-url backend)` carries a one-time token. It answers once, sets a cookie and redirects to the document. Without the cookie everything is a 403. Treat the open URL as a secret.
+- **The open URL in the process list** (0.3.0). With `:open t` in `:browser` mode the system's opener gets the URL as its argument, where every user of the machine can read it. So there it is good for 120 seconds, and its second use, by anybody without the cookie, ends the session: open pages are closed, everything is a 403, and a warning says so. Start the run again then. Somebody faster than your browser has the page until your browser arrives. With `:open nil` or a function the URL is yours to hand on: no time limit, and a second use is refused without ending the session.
 - **Echo.** What a user types is not swapped back into the control. An agent's `:change`, `:toggle` or `:select` (`ui-act`) shows in the page as a commit of its own.
 - **Secrets.** `:a11y (:secret t)` marks a node and everything below it (0.2.0).
   - The page shows `********` for every text of such a node: labels, titles, cells, pairs, code. The choice of a checkbox, a select or tabs is left out.
