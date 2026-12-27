@@ -56,7 +56,7 @@
                "ui-protocol/gallery"
                (:version "canvas-protocol" "0.8.1")
                (:version "http-protocol" "0.10.1")
-               (:version "http-backend-async" "0.7.8")
+               (:version "http-backend-async" "0.10.1")
                (:version "event-backend-libuv" "0.2.14")
                (:version "sse-protocol" "0.2.0")
                (:version "html-protocol" "0.7.1")
