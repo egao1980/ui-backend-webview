@@ -148,7 +148,7 @@
       (let* ((urls (script-urls page))
              (own (remove-if-not (lambda (url) (ends-with "/ui-webview.js" url)) urls)))
         (ok (= (length own) 1) "the page loads the one static script")
-        (ok (= (length urls) 3) "htmx, its SSE extension and the static script; nothing else")
+        (ok (= (length urls) 4) "htmx, its SSE extension, canvas-keys.js and the static script; nothing else")
         (multiple-value-bind (status source response)
             (request (page-client page) :get (format nil "~A~A" (origin backend) (first own)))
           (ok (eql status 200))
