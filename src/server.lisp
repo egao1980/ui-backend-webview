@@ -13,6 +13,8 @@
 ;;; transport up in the table of started backends.
 
 (defparameter +script+ "ui-webview.js")
+
+(defparameter +stylesheet+ "ui-webview.css")
 (defparameter +first-paint-seconds+ 5
   "How long a document request waits for the first commit.")
 (defparameter +keepalive-seconds+ 1
@@ -73,6 +75,9 @@ are one contract in two files."
 (canvas:register-asset +script+ :system "ui-backend-webview" :file "assets/ui-webview.js"
                                 :content-type "text/javascript" :license "MIT")
 
+(canvas:register-asset +stylesheet+ :system "ui-backend-webview" :file "assets/ui-webview.css"
+                                    :content-type "text/css" :license "MIT")
+
 ;;; ---- handlers ----
 
 (defun page-number (string)
@@ -93,23 +98,29 @@ are one contract in two files."
                            (< (get-internal-real-time) deadline))
                 do (bt:condition-wait (backend-published backend) lock :timeout 0.1))
           (values (backend-commit-number backend) (backend-snapshot backend)))
-      (list (tag "div" (list :hx-ext "sse"
+      (list (tag "link" (list :rel "stylesheet"
+                              :href (canvas:resolve-asset-url canvas:*canvas-resolver* +stylesheet+)))
+            (tag "div" (list :hx-ext "sse"
                              :sse-connect (canvas:canvas-url 'ui-frames :commit commit)
                              :sse-swap "commit,focus"
                              :hx-swap "none"))
             (application-root (or snapshot (application-element '())) commit (backend-event-path backend))))))
 
 (defun ui-event (&key (handle nil handle-p) (event nil event-p) (commit nil commit-p)
-                      (value nil value-p) (index nil index-p) (width nil width-p) (height nil height-p))
+                   (value nil value-p) (index nil index-p) (width nil width-p) (height nil height-p)
+                   (mode nil mode-p) (start nil start-p) (count nil count-p)
+                   (position nil position-p) (child nil child-p))
   "What a page reports. Checks the request against the payload table (a 400 for
 one the static script never sends), queues it for the UI thread and answers
 204: a server thread never waits for a run."
   (declare (ignore handle-p event-p commit-p))
   (let ((backend *backend*)
-        (fields (append (and value-p (list (cons "value" value)))
-                        (and index-p (list (cons "index" index)))
-                        (and width-p (list (cons "width" width)))
-                        (and height-p (list (cons "height" height))))))
+        (fields (loop for (name value given) in `(("value" ,value ,value-p) ("index" ,index ,index-p)
+                                                  ("width" ,width ,width-p) ("height" ,height ,height-p)
+                                                  ("mode" ,mode ,mode-p) ("start" ,start ,start-p)
+                                                  ("count" ,count ,count-p) ("position" ,position ,position-p)
+                                                  ("child" ,child ,child-p))
+                      when given collect (cons name value))))
     (multiple-value-bind (handle kind arguments) (decode-event handle event commit fields)
       (let ((run (backend-run backend)))
         (when (and run (ui:ui-run-live-p run))
@@ -165,7 +176,8 @@ The pages of this run are closed; start the run again."))
                                             '(ui-event :mode :notify :methods (:post))
                                             '(ui-frames :mode :call-stream)))
          (application (htmx:htmx-app transport handlers))
-         (event-path (let ((canvas:*canvas-resolver* (htmx-canvas:make-htmx-resolver transport handlers)))
+         (resolver (htmx-canvas:make-htmx-resolver transport handlers))
+         (event-path (let ((canvas:*canvas-resolver* resolver))
                        (canvas:canvas-url 'ui-event))))
     (bt:with-lock-held (*started-lock*)
       (push (cons transport backend) *started*))
@@ -180,6 +192,7 @@ The pages of this run are closed; start the run again."))
                                         :log nil))
              (bt:with-lock-held ((backend-lock backend))
                (setf (backend-transport backend) transport
+                     (backend-resolver backend) resolver
                      (backend-event-path backend) event-path
                      (backend-token backend) token
                      (backend-server backend) server

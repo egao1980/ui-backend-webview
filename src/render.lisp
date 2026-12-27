@@ -1,5 +1,7 @@
 (in-package #:ui-backend-webview)
 
+(defvar *rendering* nil "The backend whose tree is being rendered.")
+
 ;;; Markup: one element per entry, from the node's class and the entry's props.
 ;;;
 ;;; NODE-MARKUP gives the node's own HTML (canvas's constructors for canvas's
@@ -111,14 +113,15 @@ inside) replaced by what FUNCTION returns for it."
   "What a page shows for a text of a secret node, whatever its length.")
 
 (defparameter +field-needs+
-  '(:name :label :placeholder :error :options :min :max :step)
+  '(:name :label :legend :placeholder :description :error :options :min :max :step)
   "What the page needs of a secret field, so that a person can fill it in.")
 
 (defun marked (prop value)
-  "VALUE, a hidden PROP, as the page may have it: marks, or NIL for a choice."
+  "VALUE, a hidden PROP, as the page may have it: marks, or NIL for a choice, a
+number and what a page would use without showing it."
   (case prop
     ((:value :initial-value :checked :initial-checked :active :selected
-      :sort :page :page-count)
+      :sort :page :page-count :position :max :min :step :href :tooltip)
      nil)
     (:tabs (loop repeat (length value) collect (cons :hidden +secret-marks+)))
     (:buttons (loop repeat (length value) collect (list +secret-marks+)))
@@ -136,7 +139,8 @@ told, the words a field needs, how a node is laid out and which events it has."
           ((not (eq told :redacted)) told)
           ((or (assoc prop +handler-kinds+)
                (and (input-entry-p entry) (member prop +field-needs+))
-               (and (member prop '(:gap :kind)) (keywordp value))
+               (and (member prop '(:gap :kind :dismiss)) (keywordp value))
+               (and (eq prop :ordered) (typep value 'boolean))
                (and (member prop '(:columns :rows)) (integerp value))
                ;; the script binds the chord
                (eq prop :shortcut))
@@ -153,6 +157,11 @@ are PAGE-VALUEs. All markup is made from it."
                     collect (cons prop (page-value backend entry prop value))))
         copy)
       entry))
+
+(defun page-prop (entry prop)
+  "PROP of ENTRY, a node around the one being rendered, as the page may have it."
+  (let ((value (entry-prop entry prop)))
+    (if (entry-secret-p entry) (page-value *rendering* entry prop value) value)))
 
 (defun cell-content (value)
   "A table cell or a pair's value: text, an html node, or a canvas component."
@@ -306,7 +315,8 @@ table is sorted by NAME ascending now."
          (page (entry-prop entry :page))
          (page-count (entry-prop entry :page-count))
          (enabled (entry-prop entry :enabled))
-         (activate (and enabled (entry-prop entry :on-activate)))
+         (mode (find (entry-prop entry :selection-mode) '(:single :multiple)))
+         (activate (and enabled (not mode) (entry-prop entry :on-activate)))
          (width (max 1 (length columns))))
     (flet ((header-cell (column)
              (let* ((name (getf column :name))
@@ -318,13 +328,22 @@ table is sorted by NAME ascending now."
                         (sender "sort" header enabled :data-ui-value (sort-request name sort))
                         header))))
            (row (key cells)
-             (tag "tr" (and activate (integerp key)
-                            (list :data-ui-send "activate" :data-ui-index key :tabindex 0))
+             (tag "tr" (cond ((not (integerp key)) '())
+                             (activate (list :data-ui-send "activate" :data-ui-index key :tabindex 0))
+                             (mode (list :id (format nil "row-~D-~D" (entry-handle entry) key)
+                                         :data-ui-index key
+                                         :aria-selected (let ((selected (row-selected entry key)))
+                                                          (cond ((eq selected :none) nil)
+                                                                (selected "true")
+                                                                (t "false"))))))
                   (loop for cell in cells
                         for index from 0
                         collect (tag "td" (list :data-align (getf (nth index columns) :align))
                                      (cell-content cell))))))
-      (tag "table" '()
+      (tag "table" (and mode
+                        ;; the table takes the keys and moves a cursor through its rows
+                        (append (list :role "grid" :tabindex (and enabled 0))
+                                (list-attributes entry "table" mode)))
            (let ((caption (entry-prop entry :caption)))
              (and caption (tag "caption" '() (show caption))))
            (tag "thead" '() (tag "tr" '() (mapcar #'header-cell columns)))
@@ -351,14 +370,37 @@ table is sorted by NAME ascending now."
   (tag "nav" '() children))
 
 (defmethod node-markup ((node ui:menu) entry children)
-  (tag "details" '() (tag "summary" '() (show (entry-prop entry :label))) children))
+  (let ((label (show (entry-prop entry :label)))
+        (above (entry-above *rendering* entry)))
+    (if (and above (typep (entry-node above) 'ui:window))
+        ;; a context menu: out of flow until the script shows it at a node
+        (tag "div" (list :popover "manual" :role "menu" :aria-label label :tabindex -1) children)
+        (tag "details" '() (tag "summary" '() label)
+             (tag "div" (list :role "menu" :aria-label label) children)))))
+
+(defun aria-chord (chord)
+  "CHORD as aria-keyshortcuts has it: Control where canvas-protocol says Ctrl."
+  (let ((chord (show chord)))
+    (if (eql 0 (search "Ctrl+" chord))
+        (concatenate 'string "Control+" (subseq chord 5))
+        chord)))
 
 (defmethod node-markup ((node ui:menu-item) entry children)
   (declare (ignore children))
-  (let ((shortcut (entry-prop entry :shortcut)))
-    (tag "button" (list :type "button" :data-ui-send "click"
+  (let* ((shortcut (entry-prop entry :shortcut))
+         (above (entry-above *rendering* entry))
+         (role (and above (typep (entry-node above) 'ui:menu)
+                    (case (entry-prop entry :kind)
+                      (:check "menuitemcheckbox")
+                      (:radio "menuitemradio")
+                      (t "menuitem"))))
+         (checked (if (entry-prop entry :checked) "true" "false"))
+         (marks (and role (string/= role "menuitem"))))
+    (tag "button" (list :type "button" :role role :data-ui-send "click"
                         :data-ui-shortcut shortcut
-                        :aria-pressed (and (entry-prop entry :checked) "true"))
+                        :aria-keyshortcuts (and shortcut (aria-chord shortcut))
+                        :aria-checked (and marks checked)
+                        :aria-pressed (and (not marks) (entry-prop entry :checked) "true"))
          (show (entry-prop entry :label))
          (and shortcut (list " " (tag "kbd" '() (show shortcut)))))))
 
@@ -384,6 +426,14 @@ reports, if any. TITLE names it, unless the program gives it a name."
          (and title (tag "h2" (list :id id) (show title)))
          children)))
 
+(defun dismissal (entry default)
+  "The attributes that tell the static script which gestures of the user ask for
+the :ON-CLOSE of ENTRY's node, :DISMISS being DEFAULT when the tree says nothing."
+  (let ((dismiss (or (entry-prop entry :dismiss) default)))
+    (when (and (entry-prop entry :on-close) (not (eq dismiss :none)))
+      (list :data-ui-dismiss "close"
+            :data-ui-outside (eq dismiss :any)))))
+
 (defmethod node-markup ((node ui:dialog) entry children)
   (let* ((title (entry-prop entry :title))
          (closes (entry-prop entry :on-close))
@@ -393,9 +443,13 @@ reports, if any. TITLE names it, unless the program gives it a name."
     (if (entry-prop entry :modal)
         (modal entry 20 (and closes (not (eq (entry-prop entry :dismiss) :none)) "close")
                title content)
-        (tag "section" (list :role "dialog")
-             (and title (tag "h2" '() (show title)))
-             content))))
+        (let ((id (and title (format nil "modal-title-~D" (entry-handle entry)))))
+          (tag "section" (append (list :role "dialog" :popover "manual" :data-popover "center"
+                                       :data-ui-float ""
+                                       :aria-labelledby (and (not (entry-a11y entry :label)) id))
+                                 (dismissal entry :request))
+               (and title (tag "h2" (list :id id) (show title)))
+               content)))))
 
 (defmethod node-markup ((node ui:alert) entry children)
   (declare (ignore children))
@@ -435,23 +489,59 @@ reports, if any. TITLE names it, unless the program gives it a name."
 
 ;;; ---- what every node carries ----
 
+(defun handler-kind (entry prop kind)
+  "The kind the handler PROP of ENTRY's node reports where that is not KIND."
+  (let ((node (entry-node entry)))
+    (cond ((and (eq prop :on-select) (not (typep node 'ui:tabs)))
+           (and (member (entry-prop entry :selection-mode) '(:single :multiple)) "pick"))
+          ((typep node 'ui:combobox)
+           ;; a person can choose without a handler: the page is not the one to know
+           (if (eq prop :on-change) nil kind))
+          ;; the files the platform drops on a window: WEBVIEW-INJECT
+          ((and (eq prop :on-drop) (typep node 'ui:window)) nil)
+          (t kind))))
+
+(defun owned-kinds (entry)
+  "The kinds that report the view-owned props of ENTRY's node."
+  (loop with node = (entry-node entry)
+        for prop in (owned-props node)
+        for kind = (cond ((eq prop (reported-prop node :change)) "change")
+                         ((eq prop (reported-prop node :toggle)) "toggle")
+                         ((typep node 'ui:tabs) "select")
+                         (t "pick"))
+        unless (typep node 'ui:combobox) collect kind))
+
+(defun lazy-item-p (entry)
+  "True for a tree item whose rows come when it is opened."
+  (and (typep (entry-node entry) 'ui:tree-item)
+       (entry-prop entry :on-range)
+       (null (entry-children entry))
+       (not (eql (entry-prop entry :total) 0))))
+
 (defun listed-kinds (entry &optional (commit (entry-marked-at entry)))
-  "The event kinds ENTRY's node reports now: one per handler it has, none while
-it is disabled or invisible, no change of a read-only field. The same list gates
-the event route, where COMMIT is the one the page showed: a change made before
-the page had the read-only mark is one more kind."
+  "The event kinds ENTRY's node reports now: one per handler it has and per prop
+the view owns, none while it is disabled or invisible, no change of a read-only
+field. The same list gates the event route, where COMMIT is the one the page
+showed: a change made before the page had the read-only mark is one more kind."
   (when (and (entry-prop entry :enabled) (entry-prop entry :visible))
-    (append (loop for (prop . kind) in +handler-kinds+
-                  when (and (entry-prop entry prop)
-                            (not (and (eq prop :on-change) (entry-prop entry :read-only)
-                                      (>= commit (entry-marked-at entry)))))
-                    collect kind)
-            (when (and (typep (entry-node entry) 'ui:alert) (entry-prop entry :buttons))
-              (list "button")))))
+    (let* ((combobox (typep (entry-node entry) 'ui:combobox))
+           (kinds (append (loop for (prop . kind) in +handler-kinds+
+                                when (entry-prop entry prop)
+                                  collect (handler-kind entry prop kind))
+                          (owned-kinds entry)
+                          (when (and (typep (entry-node entry) 'ui:alert) (entry-prop entry :buttons))
+                            (list "button"))
+                          (when combobox (list "pick"))
+                          (when (and combobox (entry-prop entry :free)) (list "search"))
+                          (when (lazy-item-p entry) (list "toggle")))))
+      (when (and (entry-prop entry :read-only) (>= commit (entry-marked-at entry)))
+        (setf kinds (set-difference kinds '("change" "pick" "search") :test #'equal)))
+      ;; in the order of the first of each
+      (remove-duplicates (remove nil kinds) :test #'string= :from-end t))))
 
 (defun input-entry-p (entry)
   "True when ENTRY's node shows as a label around a control."
-  (typep (entry-node entry) 'canvas:input-component))
+  (typep (entry-node entry) '(or canvas:input-component ui:combobox)))
 
 (defun merged-name (backend entry)
   "The names under ENTRY in tree order, joined: what a :MERGE node is called.
@@ -466,15 +556,50 @@ A secret node gives no name but its :A11Y :LABEL."
       (walk entry))
     (and names (format nil "~{~A~^ ~}" (nreverse names)))))
 
+(defun show-number (number)
+  "NUMBER as HTML has it: an integer or a decimal."
+  (if (integerp number)
+      (format nil "~D" number)
+      (string-right-trim "." (string-right-trim "0" (format nil "~,6F" number)))))
+
+(defun combobox-text (entry)
+  "What stands in the input of a combobox: its text, or else the label of the
+option chosen, or the value where any string is one."
+  (let* ((value (entry-prop entry :value))
+         (chosen (and value (child-with-key *rendering* entry value))))
+    (cond ((entry-prop entry :text))
+          (chosen (entry-prop chosen :label))
+          ((entry-prop entry :free) value))))
+
+(defun note-id (entry what)
+  "The id of the element with the description or the error of ENTRY's node."
+  (format nil "~A-~D" what (entry-handle entry)))
+
+(defun entry-notes (entry)
+  "The description and the error of the field ENTRY as (id text role)."
+  (loop for (prop what role) in '((:description "hint" nil) (:error "error" "alert"))
+        for text = (entry-prop entry prop)
+        when (stringp text) collect (list (note-id entry what) text role)))
+
+(defun described-by (entry)
+  (let ((notes (entry-notes entry)))
+    (and notes (format nil "~{~A~^ ~}" (mapcar #'first notes)))))
+
 (defun echo-attributes (entry)
   "The plist of the control's echo attribute: what the user (or the program) put
 into the control. Never a secret's value."
   (let ((node (entry-node entry)))
-    (cond ((typep node 'ui:checkbox) (list "checked" (and (entry-prop entry :checked) t)))
+    (cond ((typep node '(or ui:checkbox ui:switch))
+           (list "data-ui-mixed" (eq (entry-prop entry :checked) :mixed)
+                 "checked" (and (entry-prop entry :checked)
+                                (not (eq (entry-prop entry :checked) :mixed)))))
           ((entry-secret-p entry) '())
           ((typep node '(or ui:select-input ui:textarea)) '())
-          (t (let ((value (entry-prop entry :value)))
-               (list "value" (and value (show value))))))))
+          (t (let ((value (if (typep node 'ui:combobox)
+                              (combobox-text entry)
+                              (entry-prop entry :value))))
+               (list "value" (cond ((realp value) (show-number value))
+                                   (value (show value)))))))))
 
 (defun select-option (control value read-only)
   "CONTROL, a select, with the option of VALUE selected. READ-ONLY: the others
@@ -496,24 +621,23 @@ cannot be picked (HTML has no readonly for a select)."
 
 (defun decorate-control (entry control)
   (let* ((node (entry-node entry))
+         ;; HTML has readonly for text only: the script holds the others, and
+         ;; SELECT-OPTION a select
+         (held (typep node '(or ui:checkbox ui:switch ui:slider ui:select-input)))
          (control (apply #'with-attributes control
-                         (append (list "type" (if (and (entry-secret-p entry)
+                         (append (list "type" (if (and (entry-secret-p entry) (not held)
                                                        (string= (html:html-element-name control) "input"))
                                                   "password"
                                                   (cdr (assoc "type" (html:html-element-attributes control)
                                                               :test #'string=))))
                                  (list "aria-label" (entry-a11y entry :label)
                                        "aria-description" (entry-a11y entry :description)
+                                       "aria-describedby" (described-by entry)
                                        "aria-live" (entry-a11y entry :live)
                                        "aria-invalid" (and (entry-prop entry :error) "true")
                                        "disabled" (not (entry-prop entry :enabled))
-                                       ;; HTML has readonly for text only: the script holds a
-                                       ;; checkbox, SELECT-OPTION a select
-                                       "readonly" (and (entry-prop entry :read-only)
-                                                       (not (typep node '(or ui:checkbox ui:select-input))))
-                                       "aria-readonly" (and (entry-prop entry :read-only)
-                                                            (typep node '(or ui:checkbox ui:select-input))
-                                                            "true"))
+                                       "readonly" (and (entry-prop entry :read-only) (not held))
+                                       "aria-readonly" (and (entry-prop entry :read-only) held "true"))
                                  (list* "data-ui-secret"       ; a textarea has no password type: the script's style draws marks
                                         (and (entry-secret-p entry) (typep node 'ui:textarea))
                                         (echo-attributes entry))))))
@@ -524,35 +648,83 @@ cannot be picked (HTML has no readonly for a select)."
              (with-children control (if value (text-nodes (show value)) '()))))
           (t control))))
 
+(defun decorate-radios (entry fieldset)
+  "FIELDSET, the markup of a radio group, with the state of the group and of
+each radio button."
+  (labels ((walk (element)
+             (cond ((not (html:html-element-p element)) element)
+                   ((control-element-p element)
+                    (let ((value (cdr (assoc "value" (html:html-element-attributes element) :test #'string=))))
+                      (with-attributes element
+                        "disabled" (not (entry-prop entry :enabled))
+                        "aria-readonly" (and (entry-prop entry :read-only) "true")
+                        "checked" (and (entry-prop entry :value) (equal value (entry-prop entry :value))))))
+                   (t (with-children element (mapcar #'walk (html:html-element-children element)))))))
+    (with-attributes (walk fieldset)
+      "role" "radiogroup"
+      "aria-label" (entry-a11y entry :label)
+      "aria-description" (entry-a11y entry :description)
+      "aria-describedby" (described-by entry)
+      "aria-live" (entry-a11y entry :live)
+      "aria-required" (and (entry-prop entry :required) "true")
+      "aria-readonly" (and (entry-prop entry :read-only) "true")
+      "aria-invalid" (and (entry-prop entry :error) "true"))))
+
+(defun context-menu-handle (backend entry)
+  "The handle of the menu ENTRY's node names, a child of its window, or NIL."
+  (let* ((key (entry-prop entry :context-menu))
+         (window (and key
+                      (loop for at = (entry-above backend entry) then (entry-above backend at)
+                            while at
+                            when (typep (entry-node at) 'ui:window) return at)))
+         (menu (and window (child-with-key backend window key 'ui:menu))))
+    (and menu (entry-handle menu))))
+
+(defun row-position (backend entry)
+  "Which row of its collection ENTRY's node is, from 0; NIL when it is none."
+  (let* ((parent (entry-above backend entry))
+         (at (and parent (typep (entry-node parent) 'ui:collection)
+                  (position (entry-handle entry) (entry-children parent)))))
+    (and at (or (nth at (entry-prop parent :indices))
+                (+ at (or (entry-prop parent :offset) 0))))))
+
 (defun decorate (backend entry element)
-  "ELEMENT, the markup of ENTRY's node, with the id, the role, the event listing
-and the accessibility attributes. The echo attribute goes last."
+  "ELEMENT, the markup of ENTRY's node, with the id, the role, the event listing,
+what every node can have and the accessibility attributes. The echo attribute
+goes last. ENTRY is the page's (PAGE-ENTRY); the handles come from the tree's."
   (let* ((node (entry-node entry))
+         (real (find-entry backend (entry-handle entry)))
          (input (input-entry-p entry))
-         (parent (and (entry-parent entry) (find-entry backend (entry-parent entry))))
-         (kinds (listed-kinds entry))
+         (parent (entry-above backend entry))
+         (kinds (listed-kinds real))
          (merge (entry-a11y entry :merge))
          (label (or (entry-a11y entry :label) (and merge (merged-name backend entry))))
          (button (string= (html:html-element-name element) "button"))
-         (error-text (and input (stringp (entry-prop entry :error)) (entry-prop entry :error)))
-         (element (if input (rewrite-control element (lambda (control) (decorate-control entry control))) element))
-         (element (if error-text
+         (element (cond ((typep node 'ui:radio-group) (decorate-radios entry element))
+                        (input (rewrite-control element (lambda (control) (decorate-control entry control))))
+                        (t element)))
+         (element (if input
                       (with-children element
                         (append (html:html-element-children element)
-                                (list (tag "small" (list :role "alert") error-text))))
+                                (loop for (id text role) in (entry-notes entry)
+                                      collect (tag "small" (list :id id :role role) text))))
                       element)))
     (apply #'with-attributes element
            (append (list "id" (format nil "ui-~D" (entry-handle entry))
                          "data-ui-role" (string-downcase (ui:node-role node))
                          "data-ui-events" (and kinds (format nil "~{~A~^ ~}" kinds)))
                    (unless input
-                     (list "aria-label" label
-                           "aria-description" (entry-a11y entry :description)
-                           "aria-live" (entry-a11y entry :live)))
-                   (list "aria-hidden" (and (or (entry-a11y entry :hidden)
-                                                (and parent (entry-a11y parent :merge)))
-                                            "true")
-                         "hidden" (not (entry-prop entry :visible)))
+                     (append (and label (list "aria-label" label))
+                             (list "aria-description" (entry-a11y entry :description)
+                                   "aria-live" (entry-a11y entry :live))))
+                   (list "title" (entry-prop entry :tooltip)
+                         "aria-busy" (and (entry-prop entry :busy) "true")
+                         "draggable" (and (entry-prop entry :drag) (entry-prop entry :enabled) "true")
+                         "data-ui-menu" (context-menu-handle backend real)
+                         "data-ui-pos" (and parent (entry-prop parent :on-range) (row-position backend real)))
+                   (when (or (entry-a11y entry :hidden) (and parent (entry-a11y parent :merge)))
+                     (list "aria-hidden" "true"))
+                   (list "hidden" (not (entry-prop entry :visible)))
                    (when button
                      (list "disabled" (not (entry-prop entry :enabled))))
                    (when (typep node 'ui:details)
@@ -578,9 +750,11 @@ and the server (APPLICATION-ROOT adds them)."
 of a frame and of a reconnect."
   (or (entry-html entry)
       (setf (entry-html entry)
-            (let ((children (mapcar (lambda (child) (entry-element backend child))
-                                    (entry-child-entries backend entry)))
-                  (entry (page-entry backend entry)))
+            (let* ((*rendering* backend)
+                   (canvas:*canvas-resolver* (backend-resolver backend))
+                   (children (mapcar (lambda (child) (entry-element backend child))
+                                     (entry-child-entries backend entry)))
+                   (entry (page-entry backend entry)))
               (if (zerop (entry-handle entry))
                   (application-element children)
                   (decorate backend entry

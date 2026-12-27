@@ -11,6 +11,8 @@
   '(("click") ("change" "value") ("submit" "value") ("toggle" "value")
     ("select" "index") ("sort" "value") ("page" "value") ("activate" "index")
     ("choose" "value") ("cancel") ("close") ("button" "index")
+    ("pick" "value" "mode") ("search" "value") ("range" "start" "count")
+    ("open" "value") ("drop" "value" "position" "child")
     ("resize" "width" "height") ("focus" "value")
     ("app-appearance" "value") ("app-scale" "value") ("shortcut" "value"))
   "Event kind, then the fields sent besides handle, event and commit.")
@@ -23,9 +25,10 @@
   '(("click" . :click) ("change" . :change) ("submit" . :submit) ("toggle" . :toggle)
     ("select" . :select) ("sort" . :sort) ("page" . :page) ("activate" . :activate)
     ("choose" . :choose) ("cancel" . :cancel) ("close" . :close) ("button" . :button)
+    ("pick" . :select) ("search" . :search) ("range" . :range) ("open" . :open) ("drop" . :drop)
     ("resize" . :resize) ("focus" . :focus)
     ("app-appearance" . :appearance) ("app-scale" . :scale) ("shortcut" . :shortcut))
-  "Event kind -> the event UI-DISPATCH gets.")
+  "Event kind -> the event UI-DISPATCH gets. A combobox's pick is a :CHANGE.")
 
 (defparameter +application-kinds+ '("app-appearance" "app-scale" "shortcut")
   "The kinds of handle 0, the application.")
@@ -35,9 +38,10 @@
     (:on-toggle . "toggle") (:on-select . "select") (:on-sort . "sort")
     (:on-page . "page") (:on-activate . "activate") (:on-choose . "choose")
     (:on-cancel . "cancel") (:on-close . "close") (:on-resize . "resize")
-    (:on-focus . "focus"))
-  "Handler prop -> the event kind a node with that handler reports. :ON-DROP has
-no page form (WEBVIEW-INJECT); an alert's :BUTTONS give the kind button.")
+    (:on-focus . "focus") (:on-search . "search") (:on-range . "range")
+    (:on-open . "open") (:on-drop . "drop"))
+  "Handler prop -> the event kind a node with that handler reports (HANDLER-KIND
+has the exceptions); an alert's :BUTTONS give the kind button.")
 
 (defun event-keyword (kind)
   (cdr (assoc kind +event-keywords+ :test #'string=)))
@@ -85,6 +89,19 @@ no page form (WEBVIEW-INJECT); an alert's :BUTTONS give the kind button.")
         decoded
         (bad-request "~A is not a positive number" name))))
 
+(defun rows-field (value name)
+  "VALUE, a JSON array of numbers of rows (handles, or indices of a table's)."
+  (let ((rows (json-field value name)))
+    (unless (and (vectorp rows) (not (stringp rows))
+                 (every (lambda (row) (typep row '(integer 0))) rows))
+      (bad-request "~A is not an array of row numbers" name))
+    (coerce rows 'list)))
+
+(defun choice-field (value name choices)
+  "The keyword of CHOICES whose name in lower case VALUE is."
+  (or (find value choices :test #'equal :key #'string-downcase)
+      (bad-request "~A is not one of ~{~(~A~)~^, ~}" name choices)))
+
 (defun decode-event (handle event commit fields)
   "Check one request of the event route against the payload table. FIELDS is an
 alist of the fields that came (name . value). => the handle, the kind, and the
@@ -107,14 +124,23 @@ on handle 0, an application kind on a node."
          handle
          event
          (cond ((kind-in-p event "click" "cancel" "close") '())
-               ((kind-in-p event "change" "submit" "sort" "shortcut")
+               ((kind-in-p event "change" "submit" "sort" "shortcut" "search")
                 (let ((value (field "value")))
                   (unless (stringp value) (bad-request "value is not a string"))
                   (list value)))
                ((kind-in-p event "toggle" "focus") (list (boolean-field (field "value") "value")))
                ((kind-in-p event "select" "button" "activate")
                 (list (decimal-field (field "index") "index")))
-               ((kind-in-p event "page") (list (decimal-field (field "value") "value")))
+               ((kind-in-p event "page" "open") (list (decimal-field (field "value") "value")))
+               ((kind-in-p event "pick")
+                (list (rows-field (field "value") "value")
+                      (choice-field (field "mode") "mode" '(:set :toggle))))
+               ((kind-in-p event "range")
+                (list (decimal-field (field "start") "start") (decimal-field (field "count") "count")))
+               ((kind-in-p event "drop")
+                (list (decimal-field (field "value") "value")
+                      (choice-field (field "position") "position" '(:before :after :on))
+                      (decimal-field (field "child") "child")))
                ((kind-in-p event "choose") (list (strings-field (field "value") "value")))
                ((kind-in-p event "resize")
                 (list (decimal-field (field "width") "width") (decimal-field (field "height") "height")))
