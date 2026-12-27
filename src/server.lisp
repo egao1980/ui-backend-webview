@@ -113,7 +113,7 @@ one the static script never sends), queues it for the UI thread and answers
     (multiple-value-bind (handle kind arguments) (decode-event handle event commit fields)
       (let ((run (backend-run backend)))
         (when (and run (ui:ui-run-live-p run))
-          (ui:ui-run-enqueue-call run (lambda () (deliver-event backend handle kind arguments))))))
+          (ui:ui-run-enqueue-call run (lambda () (deliver-event backend handle kind arguments (page-number commit)))))))
     nil))
 
 (defun ui-frames (stream &key commit)

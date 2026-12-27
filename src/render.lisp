@@ -415,12 +415,17 @@ table is sorted by NAME ascending now."
 
 ;;; ---- what every node carries ----
 
-(defun listed-kinds (entry)
+(defun listed-kinds (entry &optional (commit (entry-marked-at entry)))
   "The event kinds ENTRY's node reports now: one per handler it has, none while
-it is disabled or invisible. The same list gates the event route."
+it is disabled or invisible, no change of a read-only field. The same list gates
+the event route, where COMMIT is the one the page showed: a change made before
+the page had the read-only mark is one more kind."
   (when (and (entry-prop entry :enabled) (entry-prop entry :visible))
     (append (loop for (prop . kind) in +handler-kinds+
-                  when (entry-prop entry prop) collect kind)
+                  when (and (entry-prop entry prop)
+                            (not (and (eq prop :on-change) (entry-prop entry :read-only)
+                                      (>= commit (entry-marked-at entry)))))
+                    collect kind)
             (when (and (typep (entry-node entry) 'ui:alert) (entry-prop entry :buttons))
               (list "button")))))
 
@@ -451,17 +456,21 @@ into the control. Never a secret's value."
           (t (let ((value (entry-prop entry :value)))
                (list "value" (and value (show value))))))))
 
-(defun select-option (control value)
-  "CONTROL, a select, with the option of VALUE selected."
+(defun select-option (control value read-only)
+  "CONTROL, a select, with the option of VALUE selected. READ-ONLY: the others
+cannot be picked (HTML has no readonly for a select)."
   (let ((value (and value (show value))))
     (with-children control
       (mapcar (lambda (option)
                 (if (and (html:html-element-p option)
                          (string= (html:html-element-name option) "option"))
-                    (with-attributes option "selected"
-                      (and value
-                           (equal (cdr (assoc "value" (html:html-element-attributes option) :test #'string=))
-                                  value)))
+                    (let ((selected (and value
+                                         (equal (cdr (assoc "value" (html:html-element-attributes option)
+                                                            :test #'string=))
+                                                value))))
+                      (with-attributes option
+                        "disabled" (and read-only (not selected))
+                        "selected" selected))
                     option))
               (html:html-element-children control)))))
 
@@ -477,12 +486,19 @@ into the control. Never a secret's value."
                                        "aria-description" (entry-a11y entry :description)
                                        "aria-live" (entry-a11y entry :live)
                                        "aria-invalid" (and (entry-prop entry :error) "true")
-                                       "disabled" (not (entry-prop entry :enabled)))
+                                       "disabled" (not (entry-prop entry :enabled))
+                                       ;; HTML has readonly for text only: the script holds a
+                                       ;; checkbox, SELECT-OPTION a select
+                                       "readonly" (and (entry-prop entry :read-only)
+                                                       (not (typep node '(or ui:checkbox ui:select-input))))
+                                       "aria-readonly" (and (entry-prop entry :read-only)
+                                                            (typep node '(or ui:checkbox ui:select-input))
+                                                            "true"))
                                  (list* "data-ui-secret"       ; a textarea has no password type: the script's style draws marks
                                         (and (entry-secret-p entry) (typep node 'ui:textarea))
                                         (echo-attributes entry))))))
     (cond ((entry-secret-p entry) control)
-          ((typep node 'ui:select-input) (select-option control (entry-prop entry :value)))
+          ((typep node 'ui:select-input) (select-option control (entry-prop entry :value) (entry-prop entry :read-only)))
           ((typep node 'ui:textarea)
            (let ((value (entry-prop entry :value)))
              (with-children control (if value (text-nodes (show value)) '()))))

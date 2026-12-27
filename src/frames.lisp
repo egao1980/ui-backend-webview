@@ -141,6 +141,16 @@ it in the page (an agent's action; a tab the user picked)."
       (walk entry))
     (nreverse fields)))
 
+(defun own-field-value (field)
+  "What a read-only FIELD gives to its form, whatever the page says: => its value
+as the page sends one (NIL: left out), and true; NIL and NIL for a field a person
+can fill in, a secret one and one whose value the program does not give."
+  (cond ((or (not (entry-prop field :read-only)) (entry-secret-p field)) (values nil nil))
+        ((typep (entry-node field) 'ui:checkbox)
+         (values (and (entry-prop field :checked) (show (or (entry-prop field :value) "on"))) t))
+        ((entry-prop field :value) (values (show (entry-prop field :value)) t))
+        (t (values nil nil))))
+
 (defun form-plist (backend entry json)
   "The plist of the form's own fields in tree order from the page's JSON object:
 a field the object leaves out (an unchecked checkbox) is left out. => the
@@ -149,7 +159,10 @@ plist, and true when JSON was an object."
                   (json:json-error () nil))))
     (if (hash-table-p object)
         (values (loop for (name . field) in (form-fields backend entry)
-                      for (value found) = (multiple-value-list (gethash name object))
+                      for (value found) = (multiple-value-bind (own own-p) (own-field-value field)
+                                            (if own-p
+                                                (list own (and own t))
+                                                (multiple-value-list (gethash name object))))
                       ;; the page is not told what a secret checkbox stands for
                       for kept = (and (entry-secret-p field) (typep (entry-node field) 'ui:checkbox)
                                       (entry-prop field :value))
@@ -168,7 +181,12 @@ plist, and true when JSON was an object."
         (value (first arguments)))
     (cond ((kind-in-p kind "change")
            (flet ((change (prop value)
-                    (unless (entry-secret-p entry) (echo backend entry prop value))
+                    (cond ((entry-secret-p entry))
+                          ;; typed before the read-only mark, whose frame took it out of the control
+                          ((entry-prop entry :read-only)
+                           (show-change backend entry prop value)
+                           (flush backend))
+                          (t (echo backend entry prop value)))
                     (values (list value) t)))
              (cond ((not (typep node 'ui:checkbox)) (change :value value))
                    ((equal value "true") (change :checked t))
@@ -192,9 +210,11 @@ plist, and true when JSON was an object."
              (if button (values (list (car button)) t) (values nil nil))))
           (t (values arguments t)))))
 
-(defun deliver-event (backend handle kind arguments)
-  "UI thread, between batches' ops: one event of a page. An event for a handle
-that is not mounted, or of a kind its node does not list now, is dropped."
+(defun deliver-event (backend handle kind arguments commit)
+  "UI thread, between batches' ops: one event of a page that showed COMMIT. An
+event for a handle that is not mounted, or of a kind its node does not list now,
+is dropped. The run is told when a change was made before the page had the read-only
+mark: it refuses every other one."
   (let ((run (backend-run backend)))
     (when (and run (ui:ui-run-live-p run))
       (if (zerop handle)
@@ -202,10 +222,13 @@ that is not mounted, or of a kind its node does not list now, is dropped."
           (let ((entry (find-entry backend handle)))
             (when (and entry
                        (entry-attached-p backend entry)
-                       (member kind (listed-kinds entry) :test #'string=))
+                       (member kind (listed-kinds entry commit) :test #'string=))
               (multiple-value-bind (payload ok) (event-payload backend entry kind arguments)
                 (when ok
-                  (apply #'ui:ui-dispatch run handle (event-keyword kind) payload)))))))))
+                  (let ((ui:*ui-display-commit* (and (entry-prop entry :read-only)
+                                                     (< commit (entry-marked-at entry))
+                                                     (entry-editable-in entry))))
+                    (apply #'ui:ui-dispatch run handle (event-keyword kind) payload))))))))))
 
 ;;; ---- an agent's action, focus ----
 

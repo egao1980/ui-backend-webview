@@ -130,6 +130,11 @@
     if (!target) {
       return;
     }
+    if (target.type === "checkbox" && target.getAttribute("aria-readonly") === "true") {
+      /* HTML has no readonly for a checkbox */
+      e.preventDefault();
+      return;
+    }
     var sender = target.closest("[data-ui-send]");
     if (sender) {
       sendFrom(sender);
