@@ -68,9 +68,11 @@
 
 (defmethod ui:backend-supports-p ((backend webview-backend) class)
   ;; every node has a page form; tray, alert, file chooser, dialog and menus
-  ;; are rendered in the page. Only a chart needs somebody to draw it.
-  (or (and canvas:*chart-backend* t)
-      (not (subtypep class 'canvas:chart))))
+  ;; are rendered in the page. Only a chart and a drawing need somebody to
+  ;; draw them.
+  (cond ((subtypep class 'canvas:chart) (and canvas:*chart-backend* t))
+        ((subtypep class 'ui:drawing-view) (and canvas:*drawing-backend* t))
+        (t t)))
 
 (defmethod ui:backend-capabilities ((backend webview-backend))
   ;; :CHARTS is the answer of the chart backend in use on this thread. A run

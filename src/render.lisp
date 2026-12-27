@@ -491,11 +491,6 @@ the :ON-CLOSE of ENTRY's node, :DISMISS being DEFAULT when the tree says nothing
                  (and (entry-prop entry :on-cancel) (sender "cancel" "Cancel" enabled)))
            :data-chooser (entry-prop entry :mode))))
 
-(defmethod node-markup ((node ui:drawing-view) entry children)
-  ;; a placeholder until U4
-  (declare (ignore entry children))
-  (tag "div" (list :role "img")))
-
 ;;; ---- what every node carries ----
 
 (defun handler-kind (entry prop kind)

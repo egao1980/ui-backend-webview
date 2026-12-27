@@ -34,6 +34,7 @@ the places of its selection in Lisp characters."
   (inserted-at 0 :type integer)         ; the serial number of an agent's last insert
   ;; a container laid out by constraints: what each page has (constrained.lisp)
   (layouts '() :type list)
+  (drawing nil)                         ; the picture of a drawing (drawing.lisp)
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)
@@ -186,6 +187,8 @@ mark on a container, or a move, concerns everything below."
 
 (defmethod ui:backend-create ((backend webview-backend) handle node props)
   (let ((entry (make-entry handle node (copy-alist props))))
+    (setf (entry-drawing entry) (draw backend entry))
+    (tell-dead-handlers backend entry)
     (setf (gethash handle (backend-entries backend)) entry)
     (dolist (prop (owned-props node))
       (loop for event in '(:change :toggle :select)
@@ -198,6 +201,9 @@ mark on a container, or a move, concerns everything below."
 (defmethod ui:backend-set ((backend webview-backend) handle prop value node)
   (let ((entry (find-entry backend handle)))
     (when entry
+      ;; first: when it cannot be drawn, nothing has changed
+      (let ((drawing (draw backend entry prop value)))
+        (when drawing (setf (entry-drawing entry) drawing)))
       (when (and (eq prop :read-only) value (not (entry-prop entry :read-only)))
         ;; the run is at the commit whose ops these are
         (setf (entry-marked-at entry) (1+ (backend-commit-number backend))
@@ -206,6 +212,7 @@ mark on a container, or a move, concerns everything below."
         (note-value backend entry value))
       (setf (entry-node entry) node
             (entry-prop entry prop) value)
+      (tell-dead-handlers backend entry)
       (when (and (eq prop :value) (typep node 'ui:combobox))
         ;; the text of the option chosen before; the program's own comes after
         (setf (entry-prop entry :text) nil))
