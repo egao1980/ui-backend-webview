@@ -320,10 +320,9 @@ a commit frame; NIL when none came in TIMEOUT seconds."
 
 (defun sync-page (page run)
   "Read frames until the page is at the run's commit. => true when it got there.
-Events posted before are dispatched and their commit is made first: the UI
-thread answers one call in the turn that makes it, and the second after it."
-  (on-ui run (constantly nil))
-  (on-ui run (constantly nil))
+Events posted before are dispatched and their commit is made first: a step takes
+all that is queued and renders before it returns."
+  (on-ui run (lambda () (ui:ui-run-step run)))
   (let ((backend (page-backend page)))
     (loop until (= (page-commit page) (wv:webview-backend-commit backend))
           always (next-frame page))))
