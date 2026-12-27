@@ -102,6 +102,41 @@
         (ok (equal '(:text "ab" :note "n" :age "7" :day "2026-12-27" :agree "on" :colour "red")
                    (model-value run :submitted)))))))
 
+;;; #26: a form takes no text of the page for a read-only field, also where the
+;;; program gives no value and where the field is secret.
+(defclass unchecked-demo () ())
+
+(defmethod ui:ui-init ((program unchecked-demo)) '())
+
+(defmethod ui:ui-update ((program unchecked-demo) model message)
+  (list* :submitted (second message) model))
+
+(defmethod ui:ui-view ((program unchecked-demo) model)
+  (let ((secret '(:secret t)))
+    (ui:window
+     (list (ui:form
+            (list (ui:text-input "text" :read-only t)
+                  (ui:textarea "note" :read-only t)
+                  (ui:number-input "age" :read-only t)
+                  (ui:select-input "colour" '(("red" . "Red") ("blue" . "Blue")) :read-only t)
+                  (ui:text-input "token" :value "own" :read-only t :a11y secret)
+                  (ui:text-input "code" :read-only t :a11y secret)
+                  (ui:checkbox "on" :checked t :read-only t :a11y secret)
+                  (ui:checkbox "off" :read-only t :a11y secret)
+                  (ui:text-input "open"))
+            :on-submit :submit :key "form")
+           (ui:text (if (getf model :submitted) "sent" "") :key "state"))
+     :title "Unchecked" :key "main")))
+
+(deftest a-form-takes-no-page-text-for-a-read-only-field
+  (with-webview-run (run backend (make-instance 'unchecked-demo))
+    (with-page (page backend)
+      (post-event page (handle-of run '("main" "form")) "submit"
+                  :value "{\"text\": \"x\", \"note\": \"x\", \"age\": \"9\", \"colour\": \"blue\", \"token\": \"x\", \"code\": \"x\", \"off\": \"on\", \"open\": \"typed\"}")
+      (ok (next-frame page))
+      (ok (equal '(:text "" :note "" :age "" :token "own" :code "" :on "on" :open "typed")
+                 (model-value run :submitted))))))
+
 (deftest a-letter-typed-before-the-page-had-the-mark
   (with-webview-run (run backend (make-instance 'read-only-demo))
     (with-page (page backend)

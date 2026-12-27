@@ -144,12 +144,18 @@ it in the page (an agent's action; a tab the user picked)."
 (defun own-field-value (field)
   "What a read-only FIELD gives to its form, whatever the page says: => its value
 as the page sends one (NIL: left out), and true; NIL and NIL for a field a person
-can fill in, a secret one and one whose value the program does not give."
-  (cond ((or (not (entry-prop field :read-only)) (entry-secret-p field)) (values nil nil))
-        ((typep (entry-node field) 'ui:checkbox)
-         (values (and (entry-prop field :checked) (show (or (entry-prop field :value) "on"))) t))
-        ((entry-prop field :value) (values (show (entry-prop field :value)) t))
-        (t (values nil nil))))
+can fill in. A field without a value gives what an empty control sends; a select
+gives nothing, its page would send an option nobody chose."
+  (if (entry-prop field :read-only)
+      (let ((node (entry-node field))
+            (value (entry-prop field :value)))
+        (values (cond ((typep node 'ui:checkbox)
+                       (and (entry-prop field :checked) (show (or value "on"))))
+                      (value (show value))
+                      ((typep node 'ui:select-input) nil)
+                      (t ""))
+                t))
+      (values nil nil)))
 
 (defun form-plist (backend entry json)
   "The plist of the form's own fields in tree order from the page's JSON object:
