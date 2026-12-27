@@ -104,6 +104,7 @@ The first backend of `ui-protocol` that shows something. A run's tree becomes ca
   - Escape reports `:on-close` (`:on-cancel` of a file chooser), if the program has it and a dialog's `:dismiss` is not `:none`. The surface stays until the program takes the node away.
   - Several at once: an alert is over a file chooser, that is over a dialog; of equal ones the last in the tree is on top.
   - An alert shows the program's buttons and no other. With none it shows `OK`, which reports `:on-close`. With no title it shows its kind.
+  - An alert that asks something else begins at its first button (0.10.1, [#41](https://github.com/egao1980/ui-backend-webview/issues/41)): another text, title, kind or button list, or the next question after an answer, also in the same words. What was pressed before the question was on the screen, a key that is held down, and a second answer do nothing. A redraw that changes nothing of the question leaves the choice. When the program keeps an alert after an answer, it can be answered again. Give each question its own `:key`: two questions with equal words and equal handlers, the first answered in another view, are one to a page.
 - **Rendered in the page.** Tray, alert, dialog, file chooser and menus have no native form yet. A file chooser is a field of typed paths. Files dropped on the window do not reach the program: `(webview-inject run key-path :drop paths)` reports such a drop, as it reports any event a test wants to fake.
 
 ## The vocabulary of ui-protocol 0.8.0 (0.6.0)

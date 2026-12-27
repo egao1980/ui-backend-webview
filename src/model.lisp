@@ -34,6 +34,8 @@ the places of its selection in Lisp characters."
   (inserted-at 0 :type integer)         ; the serial number of an agent's last insert
   ;; a container laid out by constraints: what each page has (constrained.lisp)
   (layouts '() :type list)
+  (asked 0 :type integer)               ; an alert: the commit that shows its question anew
+  (answered nil)                        ; and true from an answer to the end of its batch
   (drawing nil)                         ; the picture of a drawing (drawing.lisp)
   (html nil))                           ; the cached element of this subtree
 
@@ -108,6 +110,14 @@ restoration record has for it, else the initial value the tree gives."
 
 (defun mark (backend handle)
   (pushnew handle (backend-dirty backend)))
+
+(defun ask-anew (backend entry)
+  "UI thread: the question of the alert ENTRY changed, or was answered. The next commit shows it
+as another one: the page goes to its first button, and an answer of a page without that commit
+is none."
+  (setf (entry-answered entry) nil
+        (entry-asked entry) (1+ (backend-commit-number backend)))
+  (mark backend (entry-handle entry)))
 
 (defun entry-path (backend entry)
   "The child positions from handle 0 down to ENTRY, or :DETACHED."
@@ -217,6 +227,12 @@ mark on a container, or a move, concerns everything below."
         ;; the text of the option chosen before; the program's own comes after
         (setf (entry-prop entry :text) nil))
       (mark backend handle))))
+
+(defmethod ui:backend-set :after ((backend webview-backend) handle prop value (node ui:alert))
+  (declare (ignore value))
+  (let ((entry (find-entry backend handle)))
+    (when (and entry (member prop '(:text :title :kind :buttons)))
+      (ask-anew backend entry))))
 
 (defun detach (backend entry)
   (let ((parent (and (entry-parent entry) (find-entry backend (entry-parent entry)))))

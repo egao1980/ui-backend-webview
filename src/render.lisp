@@ -473,6 +473,8 @@ the :ON-CLOSE of ENTRY's node, :DISMISS being DEFAULT when the tree says nothing
                            collect (sender "button" (show label) enabled :data-ui-index index))
                      ;; with nothing to press nobody without Escape gets out
                      (and closes (list (sender "close" "OK" enabled)))))
+           :data-ui-asked
+           (and (plusp (entry-asked entry)) (entry-asked entry))
            :role "alertdialog" :data-alert kind :aria-describedby text-id)))
 
 (defmethod node-markup ((node ui:file-chooser) entry children)

@@ -28,6 +28,7 @@
    (run :initform nil :accessor backend-run)
    (entries :initform (make-hash-table) :reader backend-entries)
    (dirty :initform '() :accessor backend-dirty)
+   (answered-alerts :initform '() :accessor backend-answered-alerts) ; handles, until the commit
    (unsettled :initform '() :accessor backend-unsettled)
    (touched :initform '() :accessor backend-touched)
    (surface :initform nil :accessor backend-surface)
