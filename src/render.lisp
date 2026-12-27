@@ -184,8 +184,15 @@ are PAGE-VALUEs. All markup is made from it."
         (t node)))
 
 (defmethod node-markup ((node canvas:component) entry children)
-  ;; a canvas leaf with no state of its own in the page (badge, chart,
-  ;; code-block, kv-list, a plain canvas component)
+  ;; a canvas leaf with no state of its own in the page (badge, code-block,
+  ;; kv-list, a plain canvas component)
+  (declare (ignore children))
+  (if (entry-secret-p entry)
+      (tag "span" '() +secret-marks+)
+      (canvas:render node)))
+
+(defmethod node-markup ((node canvas:chart) entry children)
+  ;; no CANVAS:COMPONENT; the chart backend in use draws it
   (declare (ignore children))
   (if (entry-secret-p entry)
       (tag "span" '() +secret-marks+)
