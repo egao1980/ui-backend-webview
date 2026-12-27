@@ -53,6 +53,12 @@ A stream that comes after the server was stopped is closed at once."
                (when (and snapshot (plusp commit) (not (eql seen commit)))
                  (push (commit-event commit (list (application-root snapshot commit (backend-event-path backend))))
                        (mailbox-events box)))
+               (when page
+                 (loop for (for . event) in (backend-early-events backend)
+                       when (eql for page) collect event into events
+                       finally (setf (mailbox-events box) (append (mailbox-events box) events)))
+                 (setf (backend-early-events backend)
+                       (remove page (backend-early-events backend) :key #'car)))
                (push box (backend-streams backend))))))
     box))
 

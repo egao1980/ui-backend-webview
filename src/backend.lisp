@@ -47,6 +47,7 @@
    ;; text fields (text.lisp): how many pages there were, how many requests, and
    ;; what the UI thread waits for a page to do
    (page-count :initform 0 :accessor backend-page-count)
+   (early-events :initform '() :accessor backend-early-events) ; ((page . event) ...), oldest first
    (serial :initform 0 :accessor backend-serial)
    (question-count :initform 0 :accessor backend-question-count)
    (question :initform nil :accessor backend-question)

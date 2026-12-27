@@ -1,7 +1,7 @@
 /* ui-webview.js -- the one static script of ui-backend-webview. MIT licence.
  *
  * Served from 'self' by the canvas asset route; evaluates nothing and writes no
- * markup: htmx does every swap. It does eleven things.
+ * markup: htmx does every swap. It does twelve things.
  *
  * 1. Reports what the user does. A node is an element with id "ui-<handle>";
  *    its data-ui-events lists the event kinds it reports now. A report is a
@@ -43,6 +43,10 @@
  *    and does what a "text" event of the stream asks of one: "select" and
  *    "insert", an agent's. The answer goes the same way, after all reports of
  *    before. The places are UTF-16 units, as everywhere in a browser.
+ * 12. Measures a [data-ui-constrained] and what is in it, with a POST to
+ *    data-ui-sizes, and puts the children where the "layout" event of the
+ *    stream says. One question at a time for a container; what changes
+ *    meanwhile is measured after the answer.
  * What it knows of these (cursor, open menu or list, scroll offsets) is view
  * state and outlives a swap; what is selected or open in a tree is the program's.
  */
@@ -1562,6 +1566,237 @@
     askSoon();
   }
 
+  /* ---- containers laid out by constraints ---- */
+
+  var BOX = "[data-ui-constrained]";
+  /* container id -> { el, needed, height, places, asked, waiting, again, rounds };
+     PLACES: child id -> [left, top, width, height], null for a stack. */
+  var boxes = {};
+  var widths = new WeakMap();       /* child -> its natural and least width */
+
+  /* The children that take part: not what is hidden or lies over the page. */
+  function inBox(el) {
+    return Array.prototype.filter.call(el.children, function (child) {
+      return child.matches(NODE) && !child.hidden && !child.matches("dialog, [popover]");
+    });
+  }
+
+  /* A field: as wide as it is given, and what is typed in it moves nothing. */
+  function fieldsOf(child) {
+    return child.matches("label") ? Array.prototype.slice.call(child.querySelectorAll(
+      "input:not([type='checkbox']):not([type='radio']), textarea, select")) : [];
+  }
+
+  function setStyle(el, style) {
+    Object.keys(style).forEach(function (name) { el.style[name] = style[name]; });
+  }
+
+  var LOOSE = { position: "", left: "", top: "", width: "", height: "", margin: "",
+                boxSizing: "", maxHeight: "", maxWidth: "", overflow: "" };
+
+  /* Whether EL gets its rectangle from the container it is in. */
+  function inPlace(el) {
+    var outer = el.parentElement && el.parentElement.closest(NODE);
+    var box = outer && outer.matches(BOX) && boxes[outer.id];
+    return !!(box && box.places && box.places[el.id]);
+  }
+
+  function placeBox(el, box) {
+    if (!box.places) {
+      inBox(el).forEach(function (child) {
+        setStyle(child, LOOSE);
+        fieldsOf(child).forEach(function (field) { field.style.width = ""; });
+      });
+      setStyle(el, { position: "", height: inPlace(el) ? el.style.height : "" });
+      return;
+    }
+    if (!inPlace(el)) {
+      setStyle(el, { position: "relative", height: box.height + "px" });
+    }
+    inBox(el).forEach(function (child) {
+      var place = box.places[child.id];
+      if (place) {
+        setStyle(child, { position: "absolute", left: place[0] + "px", top: place[1] + "px",
+                          width: place[2] + "px", height: place[3] + "px", margin: "0",
+                          boxSizing: "border-box", maxHeight: "none", maxWidth: "none" });
+        fieldsOf(child).forEach(function (field) { setStyle(field, { width: "100%", boxSizing: "border-box" }); });
+        if (!child.matches(SCROLLED) && !child.matches(BOX)) {
+          child.style.overflow = "clip";
+          child.style.overflowClipMargin = "4px";       /* the ring of the focus */
+        }
+      }
+    });
+  }
+
+  /* After a commit: elements that are new get their places back. */
+  function arrangeBoxes() {
+    widths = new WeakMap();
+    all(BOX).forEach(function (el) {
+      if (boxes[el.id]) {
+        boxes[el.id].rounds = 0;
+        placeBox(el, boxes[el.id]);
+      }
+    });
+    askSizes();
+  }
+
+  /* What there is below EL, a container in the only window: its height when the
+     window is to be filled; 0 for one that is as high as its contents. */
+  function heightLeft(el) {
+    var outer = el.parentElement.closest(NODE);
+    if (!outer || outer.getAttribute("data-ui-role") !== "window" || outer.matches("dialog, [popover]") ||
+        all("[data-ui-role='window']").length !== 1 ||
+        all(BOX, outer).filter(function (box) { return box.parentElement.closest(NODE) === outer; })[0] !== el) {
+      return 0;
+    }
+    var below = outer.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
+    for (var up = outer; up && up !== document.documentElement; up = up.parentElement) {
+      var style = window.getComputedStyle(up);
+      below += parseFloat(style.marginBottom) || 0;
+      if (up !== outer) {
+        below += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+      }
+    }
+    var top = el.getBoundingClientRect().top + window.scrollY;
+    return Math.max(0, Math.floor(document.documentElement.clientHeight - top - below));
+  }
+
+  /* [handle, natural width, least width, height] of each child of EL, WIDTH wide.
+     The widths do not change with the container's. */
+  function sizesOf(el, box, width) {
+    var children = inBox(el);
+    var offsets = all(SCROLLED, el).filter(function (e) { return e.scrollTop > 0 || e.scrollLeft > 0; })
+      .map(function (e) { return { el: e, left: e.scrollLeft, top: e.scrollTop }; });
+    var unknown = children.filter(function (child) { return !widths.has(child) && !child.matches(BOX); });
+    children.forEach(function (child) {
+      if (!child.matches(BOX)) {
+        setStyle(child, { position: "absolute", height: "auto", margin: "0", boxSizing: "border-box",
+                          maxHeight: "", maxWidth: "none" });
+      }
+    });
+    if (unknown.length > 0) {
+      unknown.forEach(function (child) {
+        child.style.width = "max-content";
+        fieldsOf(child).forEach(function (field) { field.style.width = "4em"; });
+      });
+      var natural = unknown.map(function (child) { return Math.ceil(child.getBoundingClientRect().width); });
+      unknown.forEach(function (child) { child.style.width = "min-content"; });
+      var least = unknown.map(function (child) { return Math.ceil(child.getBoundingClientRect().width); });
+      unknown.forEach(function (child, i) {
+        widths.set(child, [fieldsOf(child).length > 0 ? null : natural[i], Math.min(least[i], natural[i])]);
+        fieldsOf(child).forEach(function (field) { field.style.width = "100%"; });
+      });
+    }
+    children.forEach(function (child) {
+      var place = box.places && box.places[child.id];
+      if (!child.matches(BOX)) {
+        child.style.width = place ? place[2] + "px" : Math.min(width, widths.get(child)[0] || width) + "px";
+      }
+    });
+    var sizes = children.map(function (child) {
+      var inner = boxes[child.id];
+      return child.matches(BOX)
+        ? [handleOf(child), null, (inner && inner.least) || 0, (inner && inner.needed) || 0]
+        : [handleOf(child)].concat(widths.get(child), Math.ceil(child.getBoundingClientRect().height));
+    });
+    placeBox(el, box);
+    offsets.forEach(function (kept) {
+      kept.el.scrollLeft = kept.left;
+      kept.el.scrollTop = kept.top;
+    });
+    return sizes;
+  }
+
+  function askSizes() {
+    var stream = document.querySelector("[data-ui-sizes]");
+    if (!stream) {
+      return;
+    }
+    /* the inner ones first: the outer one asks for their sizes */
+    all(BOX).reverse().forEach(function (el) {
+      var box = boxes[el.id] || (boxes[el.id] = { el: null, needed: 0, height: 0, places: null, rounds: 0 });
+      if (el.clientWidth === 0) {
+        return;                     /* not shown now */
+      }
+      if (box.waiting) {
+        box.again = true;
+        return;
+      }
+      var given = inPlace(el);
+      var height = given ? el.clientHeight : heightLeft(el);
+      if (!given && box.places && box.needed <= height) {
+        el.style.height = "0";      /* it will fit: no scroll bar takes from the width */
+      }
+      var width = el.clientWidth;
+      var sizes = sizesOf(el, box, width);
+      var question = JSON.stringify([width, height, given, sizes]);
+      if (el === box.el && question === box.asked) {
+        return;
+      }
+      if (el === box.el && width === box.width && ++box.rounds > 8) {
+        return;                     /* a height that never settles */
+      }
+      if (width !== box.width) {
+        box.rounds = 0;
+      }
+      box.el = el;
+      box.asked = question;
+      box.width = width;
+      box.least = Math.max.apply(null, [0].concat(sizes.map(function (size) { return size[2]; })));
+      box.waiting = window.setTimeout(function () {     /* the stream broke off */
+        box.waiting = null;
+        box.asked = null;
+        askSizes();
+      }, 2000);
+      var body = new URLSearchParams();
+      body.append("page", stream.getAttribute("data-ui-page"));
+      body.append("handle", String(handleOf(el)));
+      body.append("width", String(width));
+      body.append("height", String(height));
+      body.append("given", given ? "1" : "0");
+      body.append("sizes", JSON.stringify(sizes));
+      fetch(stream.getAttribute("data-ui-sizes"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "HX-Request": "true", "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString()
+      }).catch(function () {});
+    });
+    all(BOX).forEach(function (el) { boxObserver.observe(el); });
+  }
+
+  /* [handle, height needed, height, [[handle, left, top, width, height], ...]] */
+  function onLayout(answer) {
+    var id = "ui-" + answer[0];
+    var box = boxes[id];
+    var el = byId(id);
+    if (!box) {
+      return;
+    }
+    window.clearTimeout(box.waiting);
+    box.waiting = null;
+    box.needed = answer[1];
+    box.height = answer[2];
+    box.places = null;
+    if (answer[3].length > 0) {
+      box.places = {};
+      answer[3].forEach(function (place) { box.places["ui-" + place[0]] = place.slice(1); });
+    }
+    if (el) {
+      placeBox(el, box);
+      moved({ type: "layout" });
+    }
+    askSizes();
+  }
+
+  var boxObserver = new ResizeObserver(function () { askSizes(); });
+  window.addEventListener("resize", askSizes);
+  document.addEventListener("load", function () { widths = new WeakMap(); askSizes(); }, true);
+  document.addEventListener("toggle", function () { widths = new WeakMap(); askSizes(); }, true);
+  if (document.fonts) {
+    document.fonts.ready.then(function () { widths = new WeakMap(); askSizes(); });
+  }
+
   /* ---- drag and drop ---- */
 
   var source = null;                /* the id of the node being dragged */
@@ -1640,6 +1875,7 @@
     all("[data-ui-mixed]").forEach(function (input) { input.indeterminate = true; });
     all("[data-split][data-position]").forEach(applySplit);
     arrangeShortcuts();
+    arrangeBoxes();
     arrangeSpace();
     arrangeLists();
     showList();
@@ -1723,6 +1959,9 @@
     } else if (message && message.type === "text") {
       e.preventDefault();
       onQuestion(JSON.parse(message.data), Date.now() + 2000);
+    } else if (message && message.type === "layout") {
+      e.preventDefault();
+      onLayout(JSON.parse(message.data));
     } else {
       keepSelections();
       placeBefore = focusPlace();

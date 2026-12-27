@@ -96,9 +96,11 @@ are one contract in two files."
           (values (backend-commit-number backend) (backend-snapshot backend) (incf (backend-page-count backend))))
       (list (tag "div" (list :hx-ext "sse"
                              :sse-connect (canvas:canvas-url 'ui-frames :commit commit :page page)
-                             :sse-swap "commit,focus,text"
+                             :sse-swap "commit,focus,text,layout"
                              :hx-swap "none"
                              "data-ui-text" (canvas:canvas-url 'ui-text)
+                             "data-ui-sizes"
+                             (canvas:canvas-url 'ui-sizes)
                              "data-ui-page" (princ-to-string page)))
             (application-root (or snapshot (application-element '())) commit (backend-event-path backend))))))
 
@@ -156,6 +158,21 @@ for a request the static script never sends, a 204 otherwise."
         (enqueue-report backend (lambda (serial) (hear-texts backend page commit serial fields))))
     nil))
 
+(defun ui-sizes (&key page handle width height given sizes)
+  "What the page numbered PAGE measured of the container HANDLE and its children
+(sizes.lisp). A 400 for a request the static script never sends, a 204 otherwise."
+  (let ((backend *backend*)
+        (page (decimal-field page "page"))
+        (handle (decimal-field handle "handle"))
+        (width (pixels-field width "width"))
+        (height (pixels-field height "height"))
+        (given (equal given "1"))
+        (sizes (sizes-field sizes)))
+    (enqueue-report backend (lambda (serial)
+                              (declare (ignore serial))
+                              (hear-sizes backend page handle width height given sizes)))
+    nil))
+
 (defun ui-frames (stream &key commit page)
   "The commit stream of one page: sends what the page's mailbox gets until the
 backend stops or the page goes away."
@@ -204,6 +221,7 @@ The pages of this run are closed; start the run again."))
          (handlers (htmx:make-htmx-handlers 'ui-document
                                             '(ui-event :mode :notify :methods (:post))
                                             '(ui-text :mode :notify :methods (:post))
+                                            '(ui-sizes :mode :notify :methods (:post))
                                             '(ui-frames :mode :call-stream)))
          (application (htmx:htmx-app transport handlers))
          (resolver (htmx-canvas:make-htmx-resolver transport handlers))

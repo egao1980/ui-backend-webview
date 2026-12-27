@@ -32,6 +32,8 @@ the places of its selection in Lisp characters."
   (shown nil)
   (value-from 0 :type integer)          ; the commit that shows the program's last value
   (inserted-at 0 :type integer)         ; the serial number of an agent's last insert
+  ;; a container laid out by constraints: what each page has (constrained.lisp)
+  (layouts '() :type list)
   (html nil))                           ; the cached element of this subtree
 
 (defun find-entry (backend handle)

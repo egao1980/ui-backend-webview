@@ -34,6 +34,7 @@
                              (:file "vocabulary")
                              (:file "frames")
                              (:file "text")
+                             (:file "sizes")
                              (:file "server")
                              (:file "modes")
                              (:file "loop"))))
@@ -50,10 +51,22 @@
   :pathname "window"
   :components ((:file "window")))
 
+(defsystem "ui-backend-webview/layout"
+  :description "ui-layout's constrained container in a page"
+  :depends-on ("ui-backend-webview"
+               ;; 0.5.0: the version it was tested on
+               (:version "ui-layout" "0.5.0")
+               ;; the report of a layout that cannot hold
+               "log-protocol")
+  :pathname "src"
+  :components ((:file "constrained")))
+
 (defsystem "ui-backend-webview/tests"
   ;; No dependency on "ui-backend-webview/window": the opt-in window tests load
   ;; it themselves, so this system loads with no native library.
   :depends-on ("ui-backend-webview"
+               "ui-backend-webview/layout"
+               "ui-layout/gallery"
                "ui-protocol/headless"
                "ui-protocol/gallery"
                (:version "canvas-protocol" "0.8.1")
@@ -90,6 +103,7 @@
                (:file "vocabulary-browser")
                (:file "text-selection")
                (:file "chords")
+               (:file "constrained")
                (:file "window"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)

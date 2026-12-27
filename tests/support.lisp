@@ -191,6 +191,7 @@ HANDLER-BIND: it sees the restarts)."
   commit             ; the last commit number seen
   event-url stream-url
   text-url
+  sizes-url
   number
   (frames nil)       ; every frame read, newest first: (type id data)
   reader stream thread
@@ -229,6 +230,8 @@ the document, and (STREAM) the commit stream."
                               :stream-url (format nil "~A~A" (origin backend) (attr connect "sse-connect"))
                               :text-url
                               (format nil "~A~A" (origin backend) (attr connect "data-ui-text"))
+                              :sizes-url
+                              (format nil "~A~A" (origin backend) (attr connect "data-ui-sizes"))
                               :number
                               (attr connect "data-ui-page"))))
         (when stream (connect-stream page))
